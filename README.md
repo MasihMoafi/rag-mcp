@@ -65,6 +65,40 @@ retrieval also send text to their configured providers. Source files and indexes
 remain local. FastEmbed may download models unless `HF_HUB_OFFLINE=1` or
 `TRANSFORMERS_OFFLINE=1` is set.
 
+### Try document search without an API key
+
+With Git and the `uv tool install ragmcp-cli` setup above, create a sample
+document in an empty directory:
+
+```bash
+mkdir rag-search-demo
+cd rag-search-demo
+git init -q
+cat > field-guide.md <<'EOF'
+# Greenhouse maintenance
+
+Replace the irrigation filter every 30 days.
+Record the service date in the greenhouse logbook.
+EOF
+
+RAG_MCP_ANSWER_PROVIDER=off rag search "How often should I replace the irrigation filter?" --path ./field-guide.md
+```
+
+Verified with `ragmcp-cli 0.3.1` and Python 3.13 on macOS arm64, using fresh
+configuration and data directories with no provider keys. The relevant part
+of the output is:
+
+```text
+1. field-guide.md (lines 1-4)
+# Greenhouse maintenance
+
+Replace the irrigation filter every 30 days.
+Record the service date in the greenhouse logbook.
+```
+
+This is a passage returned by the local keyword index. The run ID, paths and
+log lines can vary.
+
 <details>
 <summary>More commands and client setup</summary>
 
