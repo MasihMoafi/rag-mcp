@@ -63,8 +63,9 @@ def test_anthropic_contextualizer_sends_prompt_and_returns_text():
     calls = []
 
     class Messages:
-        def create(self, **kwargs):
-            calls.append(kwargs)
+        def create(self, *, model, max_tokens, temperature, messages, **_rest):
+            calls.append({"model": model, "max_tokens": max_tokens,
+                          "temperature": temperature, "messages": messages})
             return SimpleNamespace(content=[SimpleNamespace(text="  Situated context.  ")])
 
     contextualizer = AnthropicContextualizer(
@@ -80,6 +81,25 @@ def test_anthropic_contextualizer_sends_prompt_and_returns_text():
     assert calls[0]["temperature"] == 0
     assert "chunk text" in calls[0]["messages"][0]["content"]
     assert "document context" in calls[0]["messages"][0]["content"]
+
+
+def test_anthropic_contextualizer_omits_temperature_on_v2_clients():
+    calls = []
+
+    class Messages:
+        def create(self, *, model, max_tokens, messages, **_rest):
+            calls.append({"model": model, "max_tokens": max_tokens, "messages": messages})
+            return SimpleNamespace(content=[SimpleNamespace(text="Context.")])
+
+    contextualizer = AnthropicContextualizer(
+        model="claude-haiku-4-5",
+        max_tokens=128,
+        timeout=30,
+        client=SimpleNamespace(messages=Messages()),
+    )
+
+    assert contextualizer("chunk text", "document context") == "Context."
+    assert "temperature" not in calls[0]
 
 
 def test_contextualized_indexing_keeps_original_content_for_evidence(tmp_path):
