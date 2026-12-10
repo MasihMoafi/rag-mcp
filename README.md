@@ -245,6 +245,9 @@ the best 50 candidates with RRF, asks `cohere/rerank-4-fast` for the best five,
 then asks `deepseek/deepseek-v4.1-flash` for a concise grounded answer. The CLI
 prints that answer. The MCP answer tool returns the answer without private paths, scores, or internal retrieval data.
 When requested, the answer can include short quotes and available source references.
+Written CLI and MCP answers list the cited files once below the answer, with
+available section, page, cell or line locations. Workspace citations use the
+original document names rather than internal storage names.
 PDF page references use file positions. Missing printed page numbers remain unavailable.
 A query must name an explicit supported file, a narrow directory, or a saved workspace. Directory queries accept an optional file-type filter.
 With no OpenRouter key and no explicit reranker choice, a fresh local profile

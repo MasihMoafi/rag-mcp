@@ -62,6 +62,55 @@ def selection_format(max_passages: int) -> dict:
             'required': ['selections'], 'additionalProperties': False}}}
 
 
+def _citation_location(passage: Mapping[str, Any], name: str) -> str:
+    """Use only locations a reader can find in the original file."""
+    suffix = Path(name).suffix.lower()
+    location = str(passage.get('location') or '')
+    if suffix == '.pdf':
+        if re.fullmatch(r'p\.[1-9]\d*(?:-[1-9]\d*)?', location):
+            return location
+        page = passage.get('page_number')
+        return f'p.{page}' if type(page) is int and page > 0 else ''
+    if suffix == '.ipynb':
+        return location if re.fullmatch(r'cell [1-9]\d*(?:-[1-9]\d*)?', location) else ''
+    if suffix in {'.docx', '.pptx', '.xlsx', '.html'}:
+        return ''
+    if re.fullmatch(r'L[1-9]\d*(?:-L?[1-9]\d*)?', location):
+        return location
+    start, end = passage.get('start_line'), passage.get('end_line')
+    if type(start) is int and start > 0:
+        return f'L{start}-L{end}' if type(end) is int and end > start else f'L{start}'
+    return ''
+
+
+def name_cited_sources(answer: str, passages: Sequence[Mapping[str, Any]]) -> str:
+    """Append the file and available location for each passage cited in the answer."""
+    cited = set(re.findall(r'\[([1-9]\d*)\]', answer))
+    groups: dict[tuple[str, str], list[str]] = {}
+    for rank, passage in enumerate(passages, 1):
+        if str(rank) not in cited:
+            continue
+        source = str(passage.get('file_path') or passage.get('source') or '')
+        name = Path(str(passage.get('name') or source).replace('\\', '/')).name
+        if not name or not name.isprintable():
+            continue
+        details = []
+        heading = str(passage.get('heading') or '').strip()
+        if heading and heading.isprintable() and '/' not in heading and '\\' not in heading:
+            details.append(f'section: {heading}')
+        location = _citation_location(passage, name)
+        if location:
+            details.append(f'location: {location}')
+        entry = f'  [{rank}]'
+        if details:
+            entry += ' ' + ' — '.join(details)
+        groups.setdefault((source, name), []).append(entry)
+    if not groups:
+        return answer
+    sources = ['\n'.join([f'{name}:', *entries]) for (_, name), entries in groups.items()]
+    return answer + '\n\nSources:\n' + '\n'.join(sources)
+
+
 def render_selections(answer: str, passages: Sequence[Mapping[str, Any]],
                       evidence: Sequence[str], *, cite_sources: bool,
                       max_passages: int = 2, max_anchor_words: int = 10) -> str:

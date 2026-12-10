@@ -322,8 +322,8 @@ _TOOL = {
         "broadening the scope. For coverage or absence claims, use multiple differently worded "
         "questions. On a scan-limit error, narrow doc_path and continue. With conversation_id, "
         "continue and save a turn in the shared workspace conversation. Returns a written answer when an "
-        "answer provider is configured; otherwise it returns the best matching passages, numbered with file name "
-        "and lines, for you to read and answer from. Scores and retrieval metadata remain internal."
+        "answer provider is configured, with cited files listed under the answer. Otherwise it returns the best "
+        "matching passages, numbered with file name and lines, for you to read and answer from. Scores and retrieval metadata remain internal."
     ),
     "inputSchema": {
         "type": "object",
@@ -1128,7 +1128,9 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
     doc_path: str = "",
     extensions: list[str] | None = None,
     workspace_id: str = "",
-    *, selected_files: list[str] | None = None, all_sources: bool = False, cite_sources: bool = False, retrieval_only: bool = False, answer_model: str | None = None, workspace_store: bool = False, source_names: Mapping[str, str] | None = None,
+    *, selected_files: list[str] | None = None, all_sources: bool = False,
+    cite_sources: bool = False, name_sources: bool = False, retrieval_only: bool = False,
+    answer_model: str | None = None, workspace_store: bool = False, source_names: Mapping[str, str] | None = None,
 ) -> str:
     """Load and run RAG only after an explicit tool call."""
     tracing.annotate(server_source_sha256_at_startup=_SERVER_SOURCE_SHA256)
@@ -1228,7 +1230,7 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
             answer = value
         else:
             from rag.openrouter_pipeline import synthesize_answer
-            from rag.passage_answers import PassageAnswerError
+            from rag.passage_answers import PassageAnswerError, name_cited_sources
 
             if not retrieval_only:
                 answer_context = retrieval_config()
@@ -1259,6 +1261,8 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
                     {**embedding_config(), **retrieval_config(), 'answer_provider': provider, 'cite_sources': cite_sources,
                      **({'answer_model': answer_model} if answer_model is not None else {})},
                 )
+                if name_sources:
+                    answer = name_cited_sources(answer, cast(list[Mapping[str, Any]], value))
             except PassageAnswerError:
                 return json.dumps({'error': 'RAG answer synthesis returned an invalid or unsupported quote.'})
             except Exception as exc:
