@@ -191,3 +191,9 @@ def test_citation_omits_raw_paths_and_extracted_text_lines():
     ]
     assert name_cited_sources('See [1] [2] [3].', passages) == (
         'See [1] [2] [3].\n\nSources:\nnotes.md:\n  [1]\nslides.pptx:\n  [2]\nreport.pdf:\n  [3]')
+
+
+@pytest.mark.parametrize('name', ['record.json', 'table.csv'])
+def test_citation_does_not_label_transformed_records_with_source_lines(name):
+    passage = {'name': name, 'location': 'L2-L4', 'start_line': 2, 'end_line': 4}
+    assert name_cited_sources('Evidence [1].', [passage]) == f'Evidence [1].\n\nSources:\n{name}:\n  [1]'

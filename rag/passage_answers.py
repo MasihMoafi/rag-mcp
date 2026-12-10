@@ -73,7 +73,7 @@ def _citation_location(passage: Mapping[str, Any], name: str) -> str:
         return f'p.{page}' if type(page) is int and page > 0 else ''
     if suffix == '.ipynb':
         return location if re.fullmatch(r'cell [1-9]\d*(?:-[1-9]\d*)?', location) else ''
-    if suffix in {'.docx', '.pptx', '.xlsx', '.html'}:
+    if suffix in {'.docx', '.pptx', '.xlsx', '.html', '.json', '.csv'}:
         return ''
     if re.fullmatch(r'L[1-9]\d*(?:-L?[1-9]\d*)?', location):
         return location
