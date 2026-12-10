@@ -112,7 +112,7 @@ def test_browser_cli_and_mcp_share_retrieval_settings_and_saved_runs(tmp_path, m
         cli_result = json.loads(stdout.getvalue())
         assert cli_result['result'].startswith('Friday. [1]\n\nSources:\n')
         assert cli_result['result'].count('facts.txt') == 1
-        assert '[1] (location: L1)' in cli_result['result']
+        assert '  [1] location: L1' in cli_result['result']
         assert str(tmp_path) not in cli_result['result']
         assert json.loads(server.query_knowledge_base(payload['query'], workspace_id='fixture')) == cli_result
         assert len(evidence_requests) == 3 and len(set(evidence_requests)) == 1
