@@ -107,6 +107,7 @@ def test_balanced_passages_represents_every_facet_and_keeps_five():
     'Which storage engines have reported errors, and what are the corresponding ticket IDs?',
     'Which services have an exception to the network policy, and how long does each exception last?',
     'Which database uses signed tokens? How are they rotated?',
+    'Which retention rule applies? What does that mean for backups?',
     'The transport standard disallows caching, but ADR-7 describes a cache. What is the actual policy, and how should operators describe outage behavior?',
 ])
 def test_dependent_facets_keep_original_query_and_subject(query):
@@ -119,6 +120,13 @@ def test_dependent_facets_keep_original_query_and_subject(query):
 def test_independent_questions_stay_separate():
     query = 'Which database is used? Where is the backup stored?'
     assert decompose_query(query) == ['Which database is used?', 'Where is the backup stored?']
+
+
+def test_independent_question_using_that_as_a_conjunction_stays_separate():
+    query = 'Which backup service is used? Which logs confirm that billing succeeded?'
+    assert decompose_query(query) == [
+        'Which backup service is used?', 'Which logs confirm that billing succeeded?',
+    ]
 
 
 def test_unrelated_background_does_not_merge_independent_questions():

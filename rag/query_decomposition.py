@@ -28,8 +28,9 @@ _EVIDENCE_ALTERNATIVES = re.compile(
     re.IGNORECASE,
 )
 _DEPENDENT_REFERENCE = re.compile(
-    r'\b(?:it|its|they|their|them|this|that|these|those|each|corresponding|'
-    r'such|same|former|latter)\b', re.IGNORECASE,
+    r'\b(?:it|its|they|their|them|this|these|those|each|corresponding|'
+    r'such|same|former|latter)\b|'
+    r'\b(?:does|did|is|was|will|would|could|should|can)\s+that\b', re.IGNORECASE,
 )
 _CONTEXTUAL_FOLLOWUP = re.compile(r'\b(?:actual|correct|appropriate)\b', re.IGNORECASE)
 
