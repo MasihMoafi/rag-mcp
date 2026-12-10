@@ -36,6 +36,13 @@ the request lifecycle:
 The compatibility work focuses on stateless requests, discovery,
 cancellation, and the result and cache fields needed to support them.
 Existing clients can continue using the legacy handshake.
+The advertised revisions are `2026-07-28`, `2025-11-25` and `2025-06-18`.
+An unsupported legacy handshake preference receives a supported revision
+instead of being echoed as though it were implemented.
+
+The modern revision also [removes `ping`](https://modelcontextprotocol.io/specification/2026-07-28/changelog).
+Use `server/discover` to check a modern server; `ping` remains available
+to initialized legacy clients.
 
 Tool operations run serially so retrieval caches and process-wide settings
 remain isolated from other tool calls. The stdio reader stays responsive
@@ -43,7 +50,9 @@ to control messages while a tool runs. Query, search and evaluation requests
 use the engine's cancellation checkpoints; a provider or native operation
 already running may finish before the next checkpoint. Pending requests
 can be cancelled before they start. An active mutation without a safe
-cancellation checkpoint completes normally.
+cancellation checkpoint may still finish, but its cancelled request no
+longer receives a reply. Read the affected state again before deciding
+whether to retry a mutation.
 
 Subscriptions, multi-round-trip input and the Tasks extension are separate
 features. Rag does not need to advertise them to serve its current tools.

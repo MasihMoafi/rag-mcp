@@ -321,8 +321,8 @@ _TOOL = {
         "only when evidence is insufficient: try exact terms, synonyms, and counterclaims before "
         "broadening the scope. For coverage or absence claims, use multiple differently worded "
         "questions. On a scan-limit error, narrow doc_path and continue. With conversation_id, "
-        "continue and save a turn in the shared workspace conversation. Returns a written answer when the "
-        "user has an answer key; otherwise it returns the best matching passages, numbered with file name "
+        "continue and save a turn in the shared workspace conversation. Returns a written answer when an "
+        "answer provider is configured; otherwise it returns the best matching passages, numbered with file name "
         "and lines, for you to read and answer from. Scores and retrieval metadata remain internal."
     ),
     "inputSchema": {
@@ -1289,12 +1289,15 @@ def _handle_request(message: dict[str, Any], cancelled: Event | None = None) -> 
 
     method = message.get("method")
     request_id = message.get("id")
-    if request_id is None:
+    if request_id is None or (cancelled is not None and cancelled.is_set()):
         return
     if message.get("params") is not None and not isinstance(message["params"], dict):
         _error(request_id, -32602, "Invalid params: expected an object")
         return
     params: dict[str, Any] = message.get("params") or {}
+    if "_meta" in params and not isinstance(params["_meta"], dict):
+        _error(request_id, -32602, "Invalid params: _meta must be an object")
+        return
     modern = _has_protocol_metadata(params) or method == "server/discover"
     if method == "initialize" and not modern:
         preferred = params.get("protocolVersion")
@@ -1320,11 +1323,11 @@ def _handle_request(message: dict[str, Any], cancelled: Event | None = None) -> 
         result = {"supportedVersions": _SUPPORTED_VERSIONS, "capabilities": {"tools": {}}, **_CACHE_HINTS}
     elif method == "tools/list":
         result = {"tools": _TOOLS, **(_CACHE_HINTS if modern else {})}
-    elif method == "ping":
+    elif method == "ping" and not modern:
         result = {}
     elif method == "tools/call":
         tool_result = _handle_tool_call(request_id, params, cancelled, modern=modern)
-        if tool_result is None or (cancelled is not None and cancelled.is_set()):
+        if tool_result is None:
             return
         result = tool_result
     else:
@@ -1567,16 +1570,21 @@ def _serve(worker: RequestQueue) -> None:
             worker.executor.submit(_handle_request, message)
         else:
             # Keep legacy pipelined replies ordered. Every tool uses the same serial worker.
-            name = params.get("name")
-            cancellable = name in ("query_knowledge_base", "search_workspace", "run_evaluation")
-            worker.submit(request_id, partial(_handle_request, message), cancellable=cancellable)
+            worker.submit(request_id, partial(_handle_request, message))
 
 
 def main() -> None:
     global _wire_write
     try:
-        with protocol_writer() as _wire_write, ThreadPoolExecutor(max_workers=1) as worker:
-            _serve(RequestQueue(worker))
+        with protocol_writer() as write, ThreadPoolExecutor(max_workers=1) as worker:
+            queue = RequestQueue(worker)
+
+            def send(message: dict[str, Any], content_length: bool) -> None:
+                if queue.finish(message.get("id")):
+                    write(message, content_length)
+
+            _wire_write = send
+            _serve(queue)
     finally:
         _wire_write = None
         # Do not load retrieval dependencies for a server that never used them.

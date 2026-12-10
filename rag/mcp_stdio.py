@@ -22,7 +22,7 @@ def protocol_writer() -> Generator[Callable[[dict[str, Any], bool], None], None,
     lock = Lock()
 
     def write(message: dict[str, Any], content_length: bool) -> None:
-        payload = json.dumps(message, separators=(',', ':'), ensure_ascii=False)
+        payload = json.dumps(message, separators=(',', ':'))
         with lock:
             if content_length:
                 data = payload.encode('utf-8')
@@ -43,10 +43,10 @@ class RequestQueue:
     def __init__(self, worker: ThreadPoolExecutor) -> None:
         self.executor = worker
         self.lock = Lock()
-        self.pending: dict[int | str, tuple[Future[None], Event | None]] = {}
+        self.pending: dict[int | str, tuple[Future[None], Event]] = {}
 
-    def submit(self, request_id: int | str, run: Callable[[Event | None], None], *, cancellable: bool) -> None:
-        event = Event() if cancellable else None
+    def submit(self, request_id: int | str, run: Callable[[Event], None]) -> None:
+        event = Event()
         with self.lock:
             future = self.executor.submit(run, event)
             self.pending[request_id] = (future, event)
@@ -62,7 +62,13 @@ class RequestQueue:
     def cancel(self, request_id: int | str) -> None:
         with self.lock:
             pending = self.pending.get(request_id)
+            if pending is not None:
+                pending[1].set()
         if pending is not None:
-            future, event = pending
-            if not future.cancel() and event is not None:
-                event.set()
+            pending[0].cancel()
+
+    def finish(self, request_id: int | str | None) -> bool:
+        """Claim the reply before writing it, or discard it if cancellation came first."""
+        with self.lock:
+            pending = self.pending.pop(request_id, None) if request_id is not None else None
+            return pending is None or not pending[1].is_set()

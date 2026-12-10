@@ -5,7 +5,7 @@ from pathlib import Path
 from queue import Queue
 import subprocess
 import sys
-from threading import Thread
+from threading import Event, Thread
 import time
 
 from filelock import FileLock
@@ -84,14 +84,15 @@ def test_version_errors_and_missing_metadata_do_not_select_the_next_requests_pro
         request(2, 'tools/list', _meta={CAPS_KEY: {}}), request(3, 'ping', _meta={VERSION_KEY: VERSION}),
         {'jsonrpc': '2.0', 'id': 4, 'method': 'initialize', 'params': {'protocolVersion': '2025-03-26'}},
         request(5, 'ping', _meta={VERSION_KEY: VERSION, CAPS_KEY: []}), request(6, 'ping'),
-        {'jsonrpc': '2.0', 'id': 7, 'method': 'ping'}, call(8, 'missing_tool'), request(9, 'missing/method'))}
+        {'jsonrpc': '2.0', 'id': 7, 'method': 'ping'}, call(8, 'missing_tool'), request(9, 'missing/method'),
+        request(10, 'server/discover', _meta=None), request(11, 'tools/list', _meta=[]))}
     assert replies[1]['error']['code'] == -32022
     data = replies[1]['error']['data']
     assert data['requested'] == unknown and VERSION in data['supported'] and unknown not in data['supported']
     assert '2025-03-26' not in data['supported']
-    assert all(replies[i]['error']['code'] == -32602 for i in (2, 3, 5))
+    assert all(replies[i]['error']['code'] == -32602 for i in (2, 3, 5, 10, 11))
     assert replies[4]['result']['protocolVersion'] == '2025-06-18'
-    assert replies[6]['result']['resultType'] == 'complete'
+    assert replies[6]['error']['code'] == -32601
     assert replies[7]['result'] == {}
     assert replies[8]['error']['code'] == -32602 and replies[9]['error']['code'] == -32601
 
@@ -111,8 +112,9 @@ def test_invalid_wire_messages_and_stray_cancellations_leave_transport_usable(en
     replies = exchange(environ, '{broken', [], {'id': 1}, request([], 'ping'),
                        {'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': []}},
                        {'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': 'unknown'}},
-                       request('alive', 'ping'))
-    assert [reply['error']['code'] for reply in replies[:-1]] == [-32700, -32600, -32600, -32600]
+                       request('host-\ud800', 'server/discover'), request('alive', 'server/discover'))
+    assert [reply['error']['code'] for reply in replies[:-2]] == [-32700, -32600, -32600, -32600]
+    assert replies[-2]['id'] == 'host-\ud800'
     assert replies[-1]['id'] == 'alive' and replies[-1]['result']['resultType'] == 'complete'
 
 
@@ -147,8 +149,8 @@ def test_cancel_active_evaluation_and_queued_settings_write_over_stdio(environ):
                 assert time.monotonic() < deadline, 'evaluation did not start'
                 time.sleep(0.02)
             send(call('queued', 'set_rag_settings', top=33))
-            send(request('ping', 'ping'))
-            assert replies.get(timeout=5)['id'] == 'ping'
+            send(request('discovery', 'server/discover'))
+            assert replies.get(timeout=5)['id'] == 'discovery'
             cancel('queued')
             cancel('active')
             send(call('status', 'get_evaluation_runs', workspace_id='book'))
@@ -170,3 +172,36 @@ def test_cancel_active_evaluation_and_queued_settings_write_over_stdio(environ):
         process.wait(timeout=5)
         process.stdin.close()
         process.stdout.close()
+
+
+def test_cancel_during_settings_commit_keeps_the_change_and_suppresses_the_reply(environ, monkeypatch, capsys):
+    from rag import server, settings
+
+    for key, value in environ.items():
+        monkeypatch.setenv(key, value)
+    started, release = Event(), Event()
+    update_settings = settings.update_settings
+
+    def slow_commit(changes, environ=None, **kwargs):
+        if environ is None:  # The final commit to the real configuration, after staging.
+            started.set()
+            assert release.wait(timeout=10)
+        return update_settings(changes, environ, **kwargs)
+
+    def host_input():
+        yield json.dumps(call('write', 'set_rag_settings', top=33))
+        try:
+            assert started.wait(timeout=10)
+            yield json.dumps({'jsonrpc': '2.0', 'method': 'notifications/cancelled', 'params': {'requestId': 'write'}})
+        finally:
+            release.set()
+        yield json.dumps(request('after', 'server/discover'))
+        yield None
+
+    messages = host_input()
+    monkeypatch.setattr(settings, 'update_settings', slow_commit)
+    monkeypatch.setattr(server, '_read_payload', lambda: next(messages))
+    server.main()
+    replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [reply['id'] for reply in replies] == ['after']
+    assert settings.load_settings(environ)['top_k'] == '33'
