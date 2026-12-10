@@ -1,5 +1,5 @@
 """Serial tool execution with a separate reader for stdio control messages."""
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event, Lock
@@ -11,7 +11,7 @@ import sys
 
 
 @contextmanager
-def protocol_writer() -> Iterator[Callable[[dict[str, Any], bool], None]]:
+def protocol_writer() -> Generator[Callable[[dict[str, Any], bool], None], None, None]:
     """Keep a private copy of the protocol descriptor while tools silence fd 1."""
     stream = sys.stdout
     try:

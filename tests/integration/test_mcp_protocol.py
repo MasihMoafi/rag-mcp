@@ -31,6 +31,7 @@ def environ(tmp_path):
         'RAG_MCP_CONFIG': str(tmp_path / 'config.json'), 'RAG_MCP_DATA_DIR': str(tmp_path / 'index'),
         'RAG_MCP_WORKSPACE_DIR': str(tmp_path / 'workspaces'), 'RAG_MCP_TRACE_DIR': str(tmp_path / 'traces'),
         'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1',
+        'RAG_MCP_EMBED_PROVIDER': 'none', 'RAG_MCP_RERANKER_TYPE': 'off', 'RAG_MCP_CONTEXTUAL_RETRIEVAL': 'off',
     }
 
 
@@ -65,21 +66,45 @@ def test_modern_client_calls_tools_before_discovery(environ):
         assert result['cacheScope'] == 'public' and result['ttlMs'] >= 0
 
 
+@pytest.mark.parametrize('revision', ['2025-06-18', '2025-11-25'])
+def test_legacy_client_negotiates_its_revision_then_calls_a_tool(environ, revision):
+    initialized, tool = exchange(
+        environ, {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': revision}},
+        {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+        {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': 'get_workspaces'}})
+    assert initialized['result']['protocolVersion'] == revision
+    assert 'resultType' not in tool['result']
+    assert json.loads(tool['result']['content'][0]['text'])['workspaces'] == []
+
+
 def test_version_errors_and_missing_metadata_do_not_select_the_next_requests_protocol(environ):
     unknown = '2099-01-01'
     replies = {reply['id']: reply for reply in exchange(
         environ, request(1, 'server/discover', _meta={VERSION_KEY: unknown, CAPS_KEY: {}}),
         request(2, 'tools/list', _meta={CAPS_KEY: {}}), request(3, 'ping', _meta={VERSION_KEY: VERSION}),
-        {'jsonrpc': '2.0', 'id': 4, 'method': 'initialize', 'params': {'protocolVersion': unknown}},
+        {'jsonrpc': '2.0', 'id': 4, 'method': 'initialize', 'params': {'protocolVersion': '2025-03-26'}},
         request(5, 'ping', _meta={VERSION_KEY: VERSION, CAPS_KEY: []}), request(6, 'ping'),
-        {'jsonrpc': '2.0', 'id': 7, 'method': 'ping'})}
+        {'jsonrpc': '2.0', 'id': 7, 'method': 'ping'}, call(8, 'missing_tool'), request(9, 'missing/method'))}
     assert replies[1]['error']['code'] == -32022
     data = replies[1]['error']['data']
     assert data['requested'] == unknown and VERSION in data['supported'] and unknown not in data['supported']
+    assert '2025-03-26' not in data['supported']
     assert all(replies[i]['error']['code'] == -32602 for i in (2, 3, 5))
     assert replies[4]['result']['protocolVersion'] == '2025-06-18'
     assert replies[6]['result']['resultType'] == 'complete'
     assert replies[7]['result'] == {}
+    assert replies[8]['error']['code'] == -32602 and replies[9]['error']['code'] == -32601
+
+
+def test_invalid_tool_input_is_visible_to_the_model_and_malformed_call_is_a_protocol_error(environ):
+    replies = {reply['id']: reply for reply in exchange(
+        environ, call('tool', 'set_rag_settings', top='bad'), request('protocol', 'tools/call', name=[], arguments={}))}
+    result = replies['tool']['result']
+    assert result['isError'] and result['resultType'] == 'complete'
+    assert result['_meta'][IDENTITY_KEY]['name'] == 'rag-mcp'
+    assert 'arguments.top' in result['content'][0]['text']
+    assert replies['protocol']['error']['code'] == -32602
+    assert not Path(environ['RAG_MCP_CONFIG']).exists()
 
 
 def test_invalid_wire_messages_and_stray_cancellations_leave_transport_usable(environ):
@@ -93,7 +118,7 @@ def test_invalid_wire_messages_and_stray_cancellations_leave_transport_usable(en
 
 def test_cancel_active_evaluation_and_queued_settings_write_over_stdio(environ):
     workspaces = WorkspaceStore(Path(environ['RAG_MCP_WORKSPACE_DIR']))
-    workspaces.replace('book', 'Book', [{'id': 'fact', 'name': 'note.txt', 'sourceType': 'text', 'content': 'Friday.'}])
+    workspaces.replace('book', 'Book', [{'id': 'fact', 'name': 'note.txt', 'sourceType': 'text', 'content': 'The Cedar Lantern meeting takes place on Friday.'}])
     EvaluationSetStore(workspaces).replace('book', [{'id': 'one', 'question': 'When?'}], expected_revision=None)
     batches = EvaluationRunStore(workspaces)
     process = subprocess.Popen(MCP, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
@@ -131,11 +156,11 @@ def test_cancel_active_evaluation_and_queued_settings_write_over_stdio(environ):
             assert reply['id'] == 'status'
             batch = json.loads(reply['result']['content'][0]['text'])['batches'][0]
             assert batch['status'] == 'cancelled'
-        # A new search reaches normal scope validation after cancellation releases the worker.
-        send(call('next', 'search_workspace', workspace_id='missing', query='When?'))
+        send(call('next', 'search_workspace', workspace_id='book', query='Cedar Lantern', include_content=True))
         reply = replies.get(timeout=30)
-        assert reply['id'] == 'next' and reply['result']['isError']
-        assert 'workspace' in reply['result']['content'][0]['text'].lower()
+        assert reply['id'] == 'next' and not reply['result']['isError']
+        passages = json.loads(reply['result']['content'][0]['text'])['passages']
+        assert any(row['source_id'] == 'fact' and 'Friday' in row['content'] for row in passages)
         process.stdin.close()
         assert process.wait(timeout=5) == 0
         reader.join(timeout=5)

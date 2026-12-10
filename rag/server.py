@@ -66,7 +66,8 @@ _use_content_length_framing = False
 _initialized = False
 _wire_write: Callable[[dict[str, Any], bool], None] | None = None
 _MODERN_VERSION = "2026-07-28"
-_LEGACY_VERSIONS = ("2025-06-18", "2025-11-25", "2025-03-26", "2024-11-05")
+# March 2025 required JSON-RPC batching, which this stdio transport does not implement.
+_LEGACY_VERSIONS = ("2025-06-18", "2025-11-25")
 _SUPPORTED_VERSIONS = [_MODERN_VERSION, *_LEGACY_VERSIONS]
 _VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 _CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
@@ -1322,7 +1323,7 @@ def _handle_request(message: dict[str, Any], cancelled: Event | None = None) -> 
     elif method == "ping":
         result = {}
     elif method == "tools/call":
-        tool_result = _handle_tool_call(request_id, params, cancelled)
+        tool_result = _handle_tool_call(request_id, params, cancelled, modern=modern)
         if tool_result is None or (cancelled is not None and cancelled.is_set()):
             return
         result = tool_result
@@ -1334,7 +1335,7 @@ def _handle_request(message: dict[str, Any], cancelled: Event | None = None) -> 
     _result(request_id, result)
 
 
-def _handle_tool_call(request_id: Any, params: dict[str, Any], cancelled: Event | None) -> _ToolResponse | None:
+def _handle_tool_call(request_id: Any, params: dict[str, Any], cancelled: Event | None, *, modern: bool) -> _ToolResponse | None:
     try:
         request = _ToolRequest.parse(params)
     except ValueError:
@@ -1342,11 +1343,13 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any], cancelled: Event 
         return
     name, arguments = request.name, request.arguments
     if name not in {tool["name"] for tool in _TOOLS}:
-        _error(request_id, -32601, "Unknown tool")
+        _error(request_id, -32602 if modern else -32601, "Unknown tool")
         return
     try:
         arguments = _parse_tool_arguments(name, arguments)
     except ValueError as exc:
+        if modern:
+            return _tool_response(name, arguments, json.dumps({'error': f'Invalid arguments: {exc}'}))
         _error(request_id, -32602, f'Invalid params: {exc}')
         return
     try:
