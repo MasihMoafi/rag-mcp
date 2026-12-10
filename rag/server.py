@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+
 import contextlib
 import hashlib
 from dataclasses import dataclass
 from fnmatch import fnmatch
-from functools import lru_cache
+from functools import lru_cache, partial
 import importlib
 import importlib.util
 import json
@@ -37,6 +40,7 @@ from rag import settings as user_settings  # noqa: E402
 from rag.answer_contract import decode_public_answer  # noqa: E402
 from rag.formats import INDEXABLE_EXTENSIONS  # noqa: E402
 from rag.index_lifecycle import workspace_scope  # noqa: E402
+from rag.mcp_stdio import RequestQueue, protocol_writer  # noqa: E402
 from rag.workspaces import WorkspaceStore  # noqa: E402
 
 _F = TypeVar('_F', bound=Callable[..., Any])
@@ -60,6 +64,14 @@ _SERVER_VERSION = "0.3.1"
 _SERVER_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 _use_content_length_framing = False
 _initialized = False
+_wire_write: Callable[[dict[str, Any], bool], None] | None = None
+_MODERN_VERSION = "2026-07-28"
+_LEGACY_VERSIONS = ("2025-06-18", "2025-11-25", "2025-03-26", "2024-11-05")
+_SUPPORTED_VERSIONS = [_MODERN_VERSION, *_LEGACY_VERSIONS]
+_VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
+_CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
+_SERVER_INFO = {"name": _SERVER_NAME, "version": _SERVER_VERSION}
+_CACHE_HINTS = {"cacheScope": "public", "ttlMs": 3600000}
 _INDEXABLE_EXTENSIONS = set(INDEXABLE_EXTENSIONS)
 _UNSAFE_PATH_COMPONENTS = {"node_modules", ".git", ".venv", "venv", "dist", "build", "target", "__pycache__", "rag_db_v2"}
 _INDEX_EXCLUDED_PATH_COMPONENTS = {".ipynb_checkpoints", "migrations", "rag_db_v2"}
@@ -733,15 +745,11 @@ def _read_payload() -> str | None:
 
 
 def _write_message(message: dict[str, Any]) -> None:
-    payload = json.dumps(message, separators=(",", ":"), ensure_ascii=False)
-    if _use_content_length_framing:
-        data = payload.encode("utf-8")
-        sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii"))
-        sys.stdout.buffer.write(data)
-        sys.stdout.buffer.flush()
-        return
-    sys.stdout.write(payload + "\n")
-    sys.stdout.flush()
+    if _wire_write is not None:
+        _wire_write(message, _use_content_length_framing)
+    else:
+        with protocol_writer() as write:
+            write(message, _use_content_length_framing)
 
 
 @contextlib.contextmanager
@@ -764,12 +772,12 @@ def _result(request_id: Any, result: dict[str, Any] | _ToolResponse) -> None:
     _write_message({"jsonrpc": "2.0", "id": request_id, "result": result})
 
 
-def _error(request_id: Any, code: int, message: str) -> None:
+def _error(request_id: Any, code: int, message: str, data: dict[str, Any] | None = None) -> None:
     _write_message(
         {
             "jsonrpc": "2.0",
-            "id": request_id,
-            "error": {"code": code, "message": message},
+            **({"id": request_id} if request_id is not None else {}),
+            "error": {"code": code, "message": message, **({"data": data} if data else {})},
         }
     )
 
@@ -1261,53 +1269,72 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
         return _query_failure('query', exc, 'Check the document scope and engine settings.')
 
 
-def query_knowledge_base(query: str, doc_path: str = "", extensions: list[str] | None = None, workspace_id: str = "") -> str:
+def query_knowledge_base(query: str, doc_path: str = "", extensions: list[str] | None = None, workspace_id: str = "",
+                         *, cancelled: Event | None = None) -> str:
     """Public MCP/CLI adapter: execution details stay behind the paired gateway."""
     from rag.execution import execute_run, public_response
-    result = execute_run(query, doc_path, extensions, workspace_id, client="mcp")
+    result = execute_run(query, doc_path, extensions, workspace_id, client="mcp", cancelled=cancelled)
     return public_response(result)
 
 
-def _handle_request(message: dict[str, Any]) -> None:
+def _has_protocol_metadata(params: dict[str, Any]) -> bool:
+    meta = params.get("_meta")
+    return isinstance(meta, dict) and any(key in meta for key in (
+        _VERSION_KEY, _CAPABILITIES_KEY, "io.modelcontextprotocol/clientInfo", "io.modelcontextprotocol/logLevel"))
+
+
+def _handle_request(message: dict[str, Any], cancelled: Event | None = None) -> None:
     global _initialized
 
     method = message.get("method")
     request_id = message.get("id")
-
     if request_id is None:
         return
     if message.get("params") is not None and not isinstance(message["params"], dict):
         _error(request_id, -32602, "Invalid params: expected an object")
         return
-    if method == "initialize":
-        params: dict[str, Any] = message.get("params") or {}
-        protocol_version = params.get("protocolVersion", "2025-06-18")
-        _result(
-            request_id,
-            {
-                "protocolVersion": protocol_version,
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": _SERVER_NAME, "version": _SERVER_VERSION},
-            },
-        )
+    params: dict[str, Any] = message.get("params") or {}
+    modern = _has_protocol_metadata(params) or method == "server/discover"
+    if method == "initialize" and not modern:
+        preferred = params.get("protocolVersion")
+        _result(request_id, {
+            "protocolVersion": preferred if preferred in _LEGACY_VERSIONS else _LEGACY_VERSIONS[0],
+            "capabilities": {"tools": {"listChanged": False}},
+            "serverInfo": _SERVER_INFO,
+        })
         _initialized = True
         return
-    if method == "ping":
-        _result(request_id, {})
+    if modern or not _initialized:
+        raw_meta = params.get("_meta")
+        meta = cast(dict[str, Any], raw_meta) if isinstance(raw_meta, dict) else {}
+        version = meta.get(_VERSION_KEY)
+        if not isinstance(version, str) or not isinstance(meta.get(_CAPABILITIES_KEY), dict):
+            _error(request_id, -32602, "Expected protocolVersion and clientCapabilities in params._meta")
+            return
+        if version != _MODERN_VERSION:
+            _error(request_id, -32022, "Unsupported protocol version", {"supported": _SUPPORTED_VERSIONS, "requested": version})
+            return
+    result: dict[str, Any] | _ToolResponse
+    if method == "server/discover":
+        result = {"supportedVersions": _SUPPORTED_VERSIONS, "capabilities": {"tools": {}}, **_CACHE_HINTS}
+    elif method == "tools/list":
+        result = {"tools": _TOOLS, **(_CACHE_HINTS if modern else {})}
+    elif method == "ping":
+        result = {}
+    elif method == "tools/call":
+        tool_result = _handle_tool_call(request_id, params, cancelled)
+        if tool_result is None or (cancelled is not None and cancelled.is_set()):
+            return
+        result = tool_result
+    else:
+        _error(request_id, -32601, f"Method not found: {method}")
         return
-    if not _initialized:
-        _error(request_id, -32002, "Server is not initialized")
-        return
-    if method == "tools/list":
-        _result(request_id, {"tools": _TOOLS})
-        return
-    if method == "tools/call":
-        _handle_tool_call(request_id, message.get("params") or {})
-        return
-    _error(request_id, -32601, f"Method not found: {method}")
+    if modern:
+        result = {**result, "resultType": "complete", "_meta": {"io.modelcontextprotocol/serverInfo": _SERVER_INFO}}
+    _result(request_id, result)
 
 
-def _handle_tool_call(request_id: Any, params: dict[str, Any]) -> None:
+def _handle_tool_call(request_id: Any, params: dict[str, Any], cancelled: Event | None) -> _ToolResponse | None:
     try:
         request = _ToolRequest.parse(params)
     except ValueError:
@@ -1335,7 +1362,7 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any]) -> None:
                 value = execute_run(search_args['query'], workspace_id=search_args['workspace_id'],
                                     source_ids=search_args.get('source_ids'),
                                     workspace_revision=search_args.get('workspace_revision'),
-                                    mode='retrieve', client='mcp')
+                                    mode='retrieve', client='mcp', cancelled=cancelled)
             output = json.dumps(retrieval_response(value, include_content=search_args.get('include_content', False)),
                                 ensure_ascii=False)
         elif name == _CAPABILITIES_GET_TOOL["name"]:
@@ -1402,7 +1429,7 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any]) -> None:
                     run_args = cast(_RunEvaluationArguments, arguments)
                     with _quiet_private_output():
                         value = execute_evaluation(run_args['workspace_id'], source_ids=run_args.get('source_ids'),
-                            question_revision=run_args.get('question_revision'), workspace_revision=run_args.get('workspace_revision'), client='mcp')
+                            question_revision=run_args.get('question_revision'), workspace_revision=run_args.get('workspace_revision'), client='mcp', cancelled=cancelled)
                 else:
                     runs_args = cast(_GetEvaluationRunsArguments, arguments)
                     batches = EvaluationRunStore()
@@ -1473,10 +1500,10 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any]) -> None:
                 with _quiet_private_output():
                     if 'conversation_revision' in query_args:
                         value = run_conversation_query(query_args['query'], query_workspace_id, query_conversation_id,
-                                                       client='mcp', expected_revision=query_args['conversation_revision'])
+                                                       client='mcp', expected_revision=query_args['conversation_revision'], cancelled=cancelled)
                     else:
                         value = run_conversation_query(query_args['query'], query_workspace_id, query_conversation_id,
-                                                       client='mcp')
+                                                       client='mcp', cancelled=cancelled)
                 output = json.dumps(value, ensure_ascii=False)
             else:
                 with _quiet_private_output():
@@ -1485,6 +1512,7 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any]) -> None:
                         doc_path=query_args.get("doc_path", ""),
                         extensions=query_args.get("extensions"),
                         workspace_id=query_args.get("workspace_id", ""),
+                        cancelled=cancelled,
                     )
     except (AttributeError, TypeError, ValueError) as exc:
         output = json.dumps({"error": f"Invalid arguments: {exc}"})
@@ -1501,23 +1529,53 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any]) -> None:
         print(f'[RAG] Tool {name} failed: {type(exc).__name__}', file=sys.stderr)
         output = json.dumps({"error": f"RAG tool failed internally ({type(exc).__name__}). If RAG was updated "
                              "while this server was running, restart the RAG MCP server and retry."})
-    _result(request_id, _tool_response(name, arguments, output))
-    return
+    return _tool_response(name, arguments, output)
+
+
+def _serve(worker: RequestQueue) -> None:
+    while (payload := _read_payload()) is not None:
+        try:
+            raw = json.loads(payload)
+        except json.JSONDecodeError:
+            _error(None, -32700, "Parse error")
+            continue
+        if not isinstance(raw, dict):
+            _error(None, -32600, "Invalid request")
+            continue
+        message = cast(dict[str, Any], raw)
+        request_id = message.get("id")
+        method = message.get("method")
+        valid_id = isinstance(request_id, (int, str)) and not isinstance(request_id, bool)
+        if message.get("jsonrpc") != "2.0" or not isinstance(method, str) or ("id" in message and not valid_id):
+            _error(request_id if valid_id else None, -32600, "Invalid request")
+            continue
+        raw_params = message.get("params")
+        params = cast(dict[str, Any], raw_params) if isinstance(raw_params, dict) else {}
+        if "id" not in message and method == "notifications/cancelled":
+            target = params.get("requestId")
+            if isinstance(target, (int, str)) and not isinstance(target, bool) and isinstance(params.get("reason", ""), str):
+                worker.cancel(target)
+            continue
+        if not isinstance(request_id, (int, str)) or isinstance(request_id, bool):
+            continue
+        if method != "tools/call" and (_has_protocol_metadata(params) or method == "server/discover"):
+            _handle_request(message)
+        elif method != "tools/call":
+            worker.executor.submit(_handle_request, message)
+        else:
+            # Keep legacy pipelined replies ordered. Every tool uses the same serial worker.
+            name = params.get("name")
+            cancellable = name in ("query_knowledge_base", "search_workspace", "run_evaluation")
+            worker.submit(request_id, partial(_handle_request, message), cancellable=cancellable)
 
 
 def main() -> None:
+    global _wire_write
     try:
-        while True:
-            payload = _read_payload()
-            if payload is None:
-                return
-            try:
-                message = json.loads(payload)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(message, dict):
-                _handle_request(cast(dict[str, Any], message))
+        with protocol_writer() as _wire_write, ThreadPoolExecutor(max_workers=1) as worker:
+            _serve(RequestQueue(worker))
     finally:
+        _wire_write = None
         # Do not load retrieval dependencies for a server that never used them.
         retrieval = sys.modules.get('rag.fetch')
         try:

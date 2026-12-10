@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import time
 import math
 import json
 import re
@@ -24,6 +25,31 @@ from rag.run_results import RunResultStore
 # A query that arrives while another runs waits its turn this long, then reports engine_busy
 # (Masih, 28 Oct 2026: accept multiple requests instead of refusing them).
 ENGINE_WAIT_SECONDS = 600
+
+
+@contextmanager
+def _engine_lock(path: Path, cancelled: Event | None):
+    lock = FileLock(path)
+    if cancelled is None:
+        with lock.acquire(timeout=ENGINE_WAIT_SECONDS):
+            yield
+        return
+    deadline = time.monotonic() + ENGINE_WAIT_SECONDS
+    while True:
+        tracing.checkpoint()
+        try:
+            lock.acquire(timeout=0)
+            break
+        except Timeout:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            cancelled.wait(min(0.05, remaining))
+    try:
+        tracing.checkpoint()
+        yield
+    finally:
+        lock.release()
 
 
 class RunInputError(ValueError):
@@ -206,7 +232,7 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
     try:
         store = workspace_store or WorkspaceStore()
         store.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with tracing.execution_context(observe, cancelled), tracing.request_trace(run_id), FileLock(store.root / '.execution.lock', timeout=ENGINE_WAIT_SECONDS), frozen_settings(), _runtime_manifest_recorded(result):
+        with tracing.execution_context(observe, cancelled), tracing.request_trace(run_id), _engine_lock(store.root / '.execution.lock', cancelled), frozen_settings(), _runtime_manifest_recorded(result):
             tracing.annotate(client=client, workspace_id=workspace_id or None)
             if mode not in {'answer', 'retrieve'}:
                 raise RunInputError('Unsupported run mode.', 'invalid_mode')

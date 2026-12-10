@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from typing import Any, Callable
+from threading import Event
 
 import json
 import math
@@ -199,7 +200,7 @@ def prepare_conversation_query(question: str, workspace_id: str, conversation_id
 
 
 def run_conversation_query(question: str, workspace_id: str, conversation_id: str, *, client='cli',
-                           expected_revision=_UNSET, store: ConversationStore | None = None,
+                           expected_revision=_UNSET, store: ConversationStore | None = None, cancelled: Event | None = None,
                            result_store: RunResultStore | None = None, executor: Callable[..., Any] | None = None) -> dict[str, Any]:
     """Answer using the recorded previous question, then attach the saved run."""
     from rag.execution import execute_run
@@ -211,7 +212,7 @@ def run_conversation_query(question: str, workspace_id: str, conversation_id: st
     run_id = uuid.uuid4().hex
     result = (executor or execute_run)(query, workspace_id=workspace_id, client=client,
                                        run_id=run_id, result_store=result_store or store.results,
-                                       workspace_store=store.workspaces)
+                                       workspace_store=store.workspaces, cancelled=cancelled)
     if (not isinstance(result, dict) or result.get('run_id') != run_id
             or result.get('status') == 'success' and (not isinstance(result.get('answer'), str)
                 or not result['answer'].strip())):
