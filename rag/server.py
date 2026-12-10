@@ -1103,10 +1103,12 @@ NO_ANSWER_KEY_NOTE = (
 
 def _passages_without_answer(passages: list[Mapping[str, Any]]) -> str:
     """Without an answer key, the evidence itself is the result: an agent reads it, a person skims it."""
+    from rag.passage_answers import citation_location, citation_name
+
     blocks: list[str] = []
     for rank, passage in enumerate(passages, 1):
-        name = str(passage.get('name') or Path(str(passage.get('file_path') or passage.get('source') or '?')).name)
-        location = str(passage.get('location') or '')
+        name = citation_name(passage) or '?'
+        location = citation_location(passage, name)
         text = str(passage.get('original_content') or passage.get('content') or '').strip()
         blocks.append(f"[{rank}] {name}{f' ({location})' if location else ''}\n{text}")
     return NO_ANSWER_KEY_NOTE + '\n\n' + '\n\n'.join(blocks)

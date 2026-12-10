@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import hashlib
 import math
-import os
 import re
 import time
 import urllib.error
@@ -13,7 +12,7 @@ import urllib.request
 from collections.abc import Mapping, Sequence
 from typing import Any
 from . import tracing
-from .passage_answers import ABSTENTION
+from .passage_answers import ABSTENTION, citation_label, citation_location, citation_name
 
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
@@ -48,21 +47,18 @@ def _answer_evidence(passage: Mapping[str, Any], *, source_details: bool,
                      pdf_cache: dict[str, str]) -> str:
     """Add the source document's name (never its private path) and its location, so a cited answer can say which
     document a quote came from (4 Nov: asked to cite article names, an answer could only say "passage 2")."""
-    evidence = _located_evidence(passage, source_details=source_details, pdf_cache=pdf_cache)
-    name = os.path.basename(str(passage.get('name') or passage.get('file_path') or '')).strip()
-    return f'Source document: {name}\n{evidence}' if source_details and name else evidence
-
-
-def _located_evidence(passage: Mapping[str, Any], *, source_details: bool,
-                      pdf_cache: dict[str, str]) -> str:
-    """Add available source locations without private paths or scores."""
-    content = str(passage.get('content') or '').strip()
     if not source_details:
-        return content
-    content = str(passage.get('original_content') or content).strip()
+        return str(passage.get('content') or '').strip()
+    name = citation_name(passage)
+    evidence = _located_evidence(passage, name, pdf_cache)
+    return f'Source document: {name}\n{evidence}' if name else evidence
+
+
+def _located_evidence(passage: Mapping[str, Any], name: str, pdf_cache: dict[str, str]) -> str:
+    """Add available source locations without private paths or scores."""
+    content = str(passage.get('original_content') or passage.get('content') or '').strip()
     location = str(passage.get('location') or '')
     pdf = re.fullmatch(r'p\.([1-9]\d*)(?:-([1-9]\d*))?', location)
-    name = str(passage.get('name') or passage.get('file_path') or passage.get('source') or '')
     if pdf and name.lower().endswith('.pdf') and int(pdf[2] or pdf[1]) >= int(pdf[1]):
         first, last = int(pdf[1]), int(pdf[2] or pdf[1])
         if first != last and '\f' not in content:
@@ -74,8 +70,8 @@ def _located_evidence(passage: Mapping[str, Any], *, source_details: bool,
         else:
             content = f'PDF page range: {first}-{last}. Exact page within range: unavailable.\n{content}'
         return f'Printed page number: unavailable.\n{content}'
-    lines = re.fullmatch(r'L[1-9]\d*(?:-L?[1-9]\d*)?', location)
-    prefix = f'Source lines: {location}' if lines else 'Source location: unavailable'
+    # A first-page field alone cannot place a quote within a PDF.
+    prefix = citation_label('' if name.lower().endswith('.pdf') else citation_location(passage, name))
     return f'{prefix}\n{content}'
 
 

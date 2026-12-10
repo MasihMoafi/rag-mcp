@@ -62,7 +62,14 @@ def selection_format(max_passages: int) -> dict:
             'required': ['selections'], 'additionalProperties': False}}}
 
 
-def _citation_location(passage: Mapping[str, Any], name: str) -> str:
+def citation_name(passage: Mapping[str, Any]) -> str:
+    """The printable source filename, without its storage path."""
+    source = passage.get('name') or passage.get('file_path') or passage.get('source') or ''
+    name = Path(str(source).replace('\\', '/')).name
+    return name if name.isprintable() else ''
+
+
+def citation_location(passage: Mapping[str, Any], name: str) -> str:
     """Use only locations a reader can find in the original file."""
     suffix = Path(name).suffix.lower()
     location = str(passage.get('location') or '')
@@ -83,6 +90,12 @@ def _citation_location(passage: Mapping[str, Any], name: str) -> str:
     return ''
 
 
+def citation_label(location: str) -> str:
+    if location.startswith('L'):
+        return f'Source lines: {location}'
+    return f'Source location: {location or "unavailable"}'
+
+
 def name_cited_sources(answer: str, passages: Sequence[Mapping[str, Any]]) -> str:
     """Append the file and available location for each passage cited in the answer."""
     cited = set(re.findall(r'\[([1-9]\d*)\]', answer))
@@ -91,14 +104,14 @@ def name_cited_sources(answer: str, passages: Sequence[Mapping[str, Any]]) -> st
         if str(rank) not in cited:
             continue
         source = str(passage.get('file_path') or passage.get('source') or '')
-        name = Path(str(passage.get('name') or source).replace('\\', '/')).name
-        if not name or not name.isprintable():
+        name = citation_name(passage)
+        if not name:
             continue
         details = []
         heading = str(passage.get('heading') or '').strip()
         if heading and heading.isprintable() and '/' not in heading and '\\' not in heading:
             details.append(f'section: {heading}')
-        location = _citation_location(passage, name)
+        location = citation_location(passage, name)
         if location:
             details.append(f'location: {location}')
         entry = f'  [{rank}]'
@@ -157,8 +170,7 @@ def render_selections(answer: str, passages: Sequence[Mapping[str, Any]],
                 continue
             seen.add(anchor)
             passage = passages[rank - 1]
-            name = Path(str(passage.get('name') or passage.get('file_path') or passage.get('source') or '')).name
-            location = 'Source location: unavailable'
+            name = citation_name(passage)
             if name.lower().endswith('.pdf'):
                 page_parts = re.split(r'\[PDF page ([1-9]\d*)\]\n', evidence[rank - 1])
                 pages = [int(page_parts[i]) for i in range(1, len(page_parts), 2)
@@ -171,9 +183,7 @@ def render_selections(answer: str, passages: Sequence[Mapping[str, Any]],
                     if match:
                         location += f' (source range {match[1]})'
             else:
-                lines = str(passage.get('location') or '')
-                if re.fullmatch(r'L[1-9]\d*(?:-L?[1-9]\d*)?', lines):
-                    location = f'Source lines: {lines}'
+                location = citation_label(citation_location(passage, name))
             reference = f'{name}. {location}' if name else location
             citation = f' [{rank}]' if cite_sources else ''
             rendered.append(
