@@ -11,7 +11,7 @@ repos:
         files: ^(rag|utils|tests|scripts)/.*\.py$|^server\.py$
       - id: ruff-check
         name: Ruff repository floor
-        entry: .venv/bin/ruff check rag utils server.py tests scripts
+        entry: sh scripts/lint.sh
         language: system
         pass_filenames: false
         files: ^(rag|utils|tests|scripts)/.*\.py$|^server\.py$

@@ -30,7 +30,7 @@ Run these before behavior checks and stop at the first failure:
 
 ```bash
 .venv/bin/python -m compileall -q rag utils server.py tests scripts
-.venv/bin/ruff check rag utils server.py tests scripts
+sh scripts/lint.sh
 .venv/bin/python -m pytest tests/unit/test_server_settings_contract.py -q
 ```
 
@@ -77,8 +77,18 @@ trace directory.
 
 ## Minimal MCP smoke
 
-The MCP server speaks newline-delimited JSON-RPC over stdio. Initialize
-it as a fresh process:
+The MCP server speaks newline-delimited JSON-RPC over stdio. Modern clients
+can discover it as a fresh process, without initialization:
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' \
+  | rag mcp
+```
+
+The reply must include `resultType: "complete"`, `supportedVersions`,
+`capabilities`, cache hints and `_meta["io.modelcontextprotocol/serverInfo"]`.
+Also check the legacy entry point in a separate process:
 
 ```bash
 printf '%s\n' \

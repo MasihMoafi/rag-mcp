@@ -135,6 +135,11 @@ uv sync --all-extras --group dev
 
 Any MCP client can register `rag mcp` once `rag` is installed.
 
+The stdio server supports MCP 2026-07-28 requests without an initialization
+handshake, plus legacy clients that use `initialize`. See
+[MCP compatibility](docs/MCP.md) for discovery, cancellation and protocol
+scope, and [verification](docs/VERIFYING.md) for isolated smoke checks.
+
 ### Claude Code
 
 ```bash

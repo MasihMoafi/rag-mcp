@@ -23,6 +23,7 @@ and the result must identify the source passages it used.
 - User promises, install paths and configuration: `README.md`.
 - Contribution workflow: `CONTRIBUTING.md`.
 - Verification standard: `docs/VERIFYING.md`.
+- MCP protocol compatibility and scope: `docs/MCP.md`.
 - Optional environment variables: `docs/ENVIRONMENT.md`.
 - Evaluation layout and paid-run guardrails: `evals/paidrun.py` and
   `evals/experiments/`.

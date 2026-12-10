@@ -1,6 +1,5 @@
 target-version = "py310"
 
-# This is the repository-wide floor previously embedded in CI. The
-# stricter selected-file lane remains in python-quality.yml until the
-# legacy modules are cleaned up deliberately.
+# Repository-wide floor. scripts/lint.sh also checks the maintained modules
+# with the stricter E4,E7,E9,F rules.
 lint.select = ["E9", "F63", "F7", "F82"]
