@@ -10,10 +10,6 @@ Key improvements:
 
 import sys
 
-# Central proxy manager — strip SOCKS, keep HTTP(S) for cloud
-from utils.proxy import strip_socks as _strip_socks
-_strip_socks()
-
 from typing import List, Dict, Any, Callable
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams, PointStruct

@@ -49,6 +49,34 @@ def test_notebook_citation_counts_empty_original_cells(tmp_path):
         fetch.reset_pipelines()
 
 
+@pytest.mark.parametrize('client, provider, query', [
+    ('cli', 'off', 'zirconium'),
+    ('mcp', 'openrouter', 'zirconium'),
+    ('mcp', 'off', 'Which zircons are blue? Where does quartz grow?'),
+])
+def test_no_hits_give_the_same_refusal_and_reason(client, provider, query, monkeypatch, tmp_path):
+    import io
+    from rag import cli, openrouter_pipeline, server
+    from rag.passage_answers import ABSTENTION
+
+    monkeypatch.setenv('RAG_MCP_TRACE_DIR', str(tmp_path / 'traces'))
+    monkeypatch.setenv('RAG_MCP_WORKSPACE_DIR', str(tmp_path / 'workspaces'))
+    monkeypatch.setenv('RAG_MCP_ANSWER_PROVIDER', provider)
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'test-only')
+    monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer',
+                        lambda *args: pytest.fail('An empty search must not invoke synthesis'))
+    source = tmp_path / 'notes.txt'
+    source.write_text('Cedar Lantern.')
+    if client == 'cli':
+        output = io.StringIO()
+        assert cli.main(['query', query, '--path', str(source), '--format', 'json'],
+                        stdin=io.StringIO(), stdout=output, stderr=io.StringIO()) == 0
+        assert json.loads(output.getvalue()) == {'result': ABSTENTION + '\nSearch found no passages in the selected sources.'}
+    else:
+        assert json.loads(server.query_knowledge_base(query, str(source))) == {
+            'result': ABSTENTION, 'reason': 'Search found no passages in the selected sources.'}
+
+
 def test_html_retrieves_content_without_navigation_or_scripts(tmp_path):
     source = tmp_path / 'guide.html'
     source.write_text('<nav>Decoy navigation</nav>\n<script>Decoy payload</script>\n'
@@ -57,7 +85,7 @@ def test_html_retrieves_content_without_navigation_or_scripts(tmp_path):
         result = fetch.fetchExternalKnowledge('Cedar', str(source))[0]
         assert result['original_content'] == 'Cedar retrieval preserves evidence.'
         assert result['location'] == 'L3'
-        assert fetch.fetchExternalKnowledge('Decoy', str(source)) == 'No relevant information found.'
+        assert fetch.fetchExternalKnowledge('Decoy', str(source)) == []
         fetch.reset_pipelines()
 
 

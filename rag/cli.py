@@ -917,7 +917,8 @@ def _main(
         elif value.get('error'):
             print(f"Search failed ({value['run_id']}): {value['error']}", file=stderr)
         else:
-            print(f"{value['passage_count']} passages · run {value['run_id']}", file=stdout)
+            status = " · candidate relevance unverified" if value["passage_count"] else ""
+            print(f"{value['passage_count']} passages{status} · run {value['run_id']}", file=stdout)
             for passage in value['passages']:
                 if passage['source_id'] is None:  # a file or folder search
                     name = os.path.relpath(passage['name'], path if path.is_dir() else path.parent)

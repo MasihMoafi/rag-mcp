@@ -270,6 +270,7 @@ def test_without_an_answer_key_the_matching_passages_are_the_result(monkeypatch,
     response = json.loads(server.query_knowledge_base('What are the limits?', str(tmp_path)))
     assert synthesis.call_count == 0
     assert response['result'].startswith(server.NO_ANSWER_KEY_NOTE)
+    assert 'candidate relevance is unverified' in response['result']
     assert '[1] limits.md (L4-L6)\nLimits are 10 MiB per file.' in response['result']
     assert '[2] retry.md\nUploads retry twice.' in response['result']
     assert str(tmp_path) not in response['result']

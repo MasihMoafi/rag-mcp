@@ -92,6 +92,24 @@ def _fastembed_offline() -> bool:
                for name in ('HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE'))
 
 
+def _load_fastembed(model_class, model_name: str):
+    from utils.proxy import FastEmbedProxyError, unsupported_download_proxy
+
+    offline = _fastembed_offline()
+    proxy = None if offline else unsupported_download_proxy()
+    try:
+        return model_class(model_name=model_name, cache_dir=_fastembed_cache_dir(),
+                           local_files_only=offline or proxy is not None)
+    except (ValueError, OSError):
+        if proxy is None:
+            raise
+        raise FastEmbedProxyError(
+            'FastEmbed could not load this model from the local cache. The download proxy '
+            f'in {proxy} (or its lowercase form) is unsupported by this installation. '
+            'Use a working HTTP or HTTPS proxy, or select a cached model.'
+        ) from None
+
+
 class FastEmbedWrapper:
     """Small ONNX models via fastembed: CPU-only, downloaded once, no PyTorch."""
 
@@ -103,8 +121,7 @@ class FastEmbedWrapper:
                 "The local embedding model needs the fastembed package. Reinstall ragmcp-cli or run `rag setup`."
             ) from error
         self.model_name = model_name
-        self.model = TextEmbedding(model_name=model_name, cache_dir=_fastembed_cache_dir(),
-                                   local_files_only=_fastembed_offline())
+        self.model = _load_fastembed(TextEmbedding, model_name)
 
     def embed_documents(self, texts):
         return [vector.tolist() for vector in self.model.embed(texts, batch_size=64)]
@@ -297,8 +314,7 @@ class FastEmbedReranker:
         except ImportError as error:
             raise RuntimeError("The local reranker needs the fastembed package. Reinstall ragmcp-cli.") from error
         self.model_name = model_name
-        self.model = TextCrossEncoder(model_name=model_name, cache_dir=_fastembed_cache_dir(),
-                                      local_files_only=_fastembed_offline())
+        self.model = _load_fastembed(TextCrossEncoder, model_name)
 
     def predict(self, pairs):
         """Same shape as sentence-transformers' CrossEncoder.predict: one score per (query, passage)."""

@@ -92,6 +92,8 @@ def test_retrieval_projection_keeps_private_content_opt_in():
                             'content': 'Private passage', 'score': 0.7}]}
     metadata = retrieval_response(result)
     assert metadata['passage_count'] == 1 and metadata['workspace_revision'] == 'workspace-revision'
+    assert metadata['relevance_status'] == 'unverified'
+    assert retrieval_response({**result, 'evidence': []})['relevance_status'] == 'no_candidates'
     assert 'Private passage' not in json.dumps(metadata) and 'score' not in metadata['passages'][0]
     assert retrieval_response(result, include_content=True)['passages'][0]['content'] == 'Private passage'
     assert retrieval_response({'status': 'error', 'run_id': 'failed', 'error': 'Stale', 'code': 'workspace_conflict'}) == {

@@ -226,7 +226,7 @@ def query_documents(
     doc_path: Optional[str | list[str]] = None,
     exclude_global_archive: bool = False,
     scope: Optional[str] = None,
-) -> list[dict] | str:
+) -> list[dict]:
     """Retrieve evidence from a file, directory or prevalidated file manifest.
 
     `scope` names the folder a file manifest came from, so that folder keeps one
@@ -288,7 +288,7 @@ def fetchExternalKnowledge(
     doc_path: Optional[str | list[str]] = None,
     exclude_global_archive: bool = False,
     scope: Optional[str] = None,
-) -> list[dict] | str:
+) -> list[dict]:
     return fetchExternalKnowledgeV2(query, doc_path=doc_path,
                                     exclude_global_archive=exclude_global_archive, scope=scope)
 

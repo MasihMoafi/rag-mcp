@@ -450,6 +450,14 @@ when `include_content` is true. `rag chunks` and MCP `get_workspace_chunks`
 provide paged chunk previews with text opt-in. Workspace mutations use revisions
 to reject stale changes. See [run inspection and privacy](docs/observability.md).
 
+Retrieval returns ranked candidates, not a judgment that they answer the
+question. Structured results mark nonempty candidates with
+`relevance_status: "unverified"`, or `"no_candidates"` when none were found.
+Scores from different retrieval and reranking models are not comparable;
+there is no universal relevance cutoff. Inspect the passages before using
+them as evidence. Empty answer queries return the standard refusal and an
+explicit reason that no passages were found.
+
 `rag evaluations`, `rag labels`, and `rag conversations` manage workspace
 questions, judgments, and answer conversations. Their MCP counterparts share
 the same records.

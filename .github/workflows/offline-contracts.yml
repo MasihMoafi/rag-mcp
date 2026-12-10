@@ -49,3 +49,9 @@ jobs:
         with:
           name: offline-contract-results
           path: /tmp/rag-contract-results
+      - name: Upload verified distributions for local installation
+        uses: actions/upload-artifact@v7
+        with:
+          name: rag-distributions
+          path: /tmp/rag-dist/*
+          retention-days: 7

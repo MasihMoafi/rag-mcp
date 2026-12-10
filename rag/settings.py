@@ -470,6 +470,8 @@ def finish_setup(
 ) -> int:
     """Embed one probe sentence with the chosen model, then save the choice."""
     from urllib.parse import urlsplit
+    from utils.proxy import FastEmbedProxyError
+
     config = dict(config)
     if urlsplit(config.get('embed_base_url', '')).hostname == 'openrouter.ai' and config.get('embed_api_key'):
         override = (os.environ if environ is None else environ).get('RAG_MCP_EMBED_API_KEY', '').strip()
@@ -485,6 +487,9 @@ def finish_setup(
                 probe_config['openrouter_api_key'] = resolve_openrouter_embedding_key(
                     {**embedding_config(environ), **config}, environ)
             dimensions = verify(probe_config)
+        except FastEmbedProxyError as error:
+            print(f"Embedding verification failed. {error} Nothing was saved.", file=stderr)
+            return 1
         except Exception:
             stderr.write("Embedding verification failed. Check the model, credentials and provider availability; nothing was saved.\n")
             return 1
