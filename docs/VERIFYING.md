@@ -30,7 +30,7 @@ Run these before behavior checks and stop at the first failure:
 
 ```bash
 .venv/bin/python -m compileall -q rag utils server.py tests scripts
-.venv/bin/ruff check rag utils server.py tests scripts
+sh scripts/lint.sh
 .venv/bin/python -m pytest tests/unit/test_server_settings_contract.py -q
 ```
 

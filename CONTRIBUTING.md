@@ -29,7 +29,7 @@ Run cheap checks first:
 
 ```bash
 .venv/bin/python -m compileall -q rag utils server.py tests scripts
-.venv/bin/ruff check rag utils server.py tests scripts
+sh scripts/lint.sh
 .venv/bin/python -m pytest tests --ignore=tests/benchmarks -q
 ```
 
@@ -47,6 +47,13 @@ export RAG_MCP_TRACE_DIR="$RUN/traces"
 
 `$RUN` is a temporary directory outside the repository. Never point these
 variables at your normal rag configuration or index.
+
+Ruff is pinned in the development dependency group. `scripts/lint.sh` is the
+shared contributor/CI/pre-commit entry point: it checks the repository baseline
+and the stricter maintained modules. Add newly maintained modules to that
+list rather than duplicating flags or version pins in CI. Test observable
+results through public interfaces; avoid assertions about private helper
+calls or source-code spelling.
 
 Type checking currently has a strict, ratcheted surface rather than full
 coverage:
