@@ -17,6 +17,10 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || vars.PUBLISH_ENABLED == 'true'
     uses: ./.github/workflows/python-quality.yml
 
+  relevance:
+    if: github.event_name == 'workflow_dispatch' || vars.PUBLISH_ENABLED == 'true'
+    uses: ./.github/workflows/semantic-relevance.yml
+
   build:
     if: github.event_name == 'workflow_dispatch' || vars.PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -93,7 +97,7 @@ jobs:
 
   publish-pypi:
     if: github.event_name == 'push' && vars.PUBLISH_ENABLED == 'true'
-    needs: [build, quality, installed-artifact]
+    needs: [build, quality, installed-artifact, relevance]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:

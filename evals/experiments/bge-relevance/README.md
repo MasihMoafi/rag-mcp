@@ -23,3 +23,9 @@ At the fitted floor of 0.58, the first held-out run ranked all six paraphrases
 first and rejected the two nonsense queries. Three fluent negatives still returned
 passages because the raw identifier field matched only “in” or “on”. The fixture
 and fitted floor were frozen for the replay after correcting prose keyword search.
+
+The [recorded replay](result-8deec68.json) ranked 6/6 paraphrases first (all six
+required semantic retrieval) and returned no passages for 6/6 irrelevant queries.
+The installed CLI also retained the luggage paraphrase and rejected `xyzzy quuxblort`.
+Calibration positives and incorrect neighbors overlapped, so this cutoff screens
+weak matches; it does not establish that every retained passage answers a query.
