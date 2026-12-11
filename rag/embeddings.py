@@ -92,21 +92,40 @@ def _fastembed_offline() -> bool:
                for name in ('HF_HUB_OFFLINE', 'TRANSFORMERS_OFFLINE'))
 
 
-def _load_fastembed(model_class, model_name: str):
-    from utils.proxy import FastEmbedProxyError, unsupported_download_proxy
+def _load_fastembed(model_class, model_name: str, *, kind: str = 'embedding'):
+    from utils.proxy import FastEmbedProxyError, normalized_download_environment, unsupported_download_proxy
 
     offline = _fastembed_offline()
     proxy = None if offline else unsupported_download_proxy()
+    download_environment = None if offline or proxy else normalized_download_environment()
+    cache_dir = _fastembed_cache_dir()
     try:
-        return model_class(model_name=model_name, cache_dir=_fastembed_cache_dir(),
-                           local_files_only=offline or proxy is not None)
+        return model_class(model_name=model_name, cache_dir=cache_dir,
+                           local_files_only=offline or proxy is not None or download_environment is not None)
     except (ValueError, OSError):
-        if proxy is None:
+        if proxy is not None:
+            raise FastEmbedProxyError(
+                'FastEmbed could not load this model from the local cache. The download proxy '
+                f'in {proxy} (or its lowercase form) is unsupported by this installation. '
+                'Use a working HTTP or HTTPS proxy, or select a cached model.'
+            ) from None
+        if download_environment is None:
             raise
+    # FastEmbed's Hub and archive downloaders use process-global proxy settings.
+    # A child avoids changing them while another request is using the server.
+    import subprocess
+    import sys
+
+    try:
+        subprocess.run([sys.executable, '-m', 'rag.model_download', kind, model_name, cache_dir],
+                       env=download_environment, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       check=True, timeout=600)
+        return model_class(model_name=model_name, cache_dir=cache_dir, local_files_only=True)
+    except (subprocess.SubprocessError, OSError, ValueError):
         raise FastEmbedProxyError(
-            'FastEmbed could not load this model from the local cache. The download proxy '
-            f'in {proxy} (or its lowercase form) is unsupported by this installation. '
-            'Use a working HTTP or HTTPS proxy, or select a cached model.'
+            'FastEmbed could not download or load this model through the configured SOCKS proxy. '
+            'Check the proxy connection and model name, then retry `rag setup`, or select a cached model.'
         ) from None
 
 
@@ -314,7 +333,7 @@ class FastEmbedReranker:
         except ImportError as error:
             raise RuntimeError("The local reranker needs the fastembed package. Reinstall ragmcp-cli.") from error
         self.model_name = model_name
-        self.model = _load_fastembed(TextCrossEncoder, model_name)
+        self.model = _load_fastembed(TextCrossEncoder, model_name, kind='reranker')
 
     def predict(self, pairs):
         """Same shape as sentence-transformers' CrossEncoder.predict: one score per (query, passage)."""

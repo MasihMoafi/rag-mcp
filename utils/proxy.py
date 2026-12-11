@@ -1,5 +1,6 @@
 """Check FastEmbed's download transports without changing the process environment."""
 
+import os
 from importlib.util import find_spec
 from urllib.request import getproxies
 
@@ -21,7 +22,24 @@ def unsupported_download_proxy() -> str | None:
         if scheme in {'http', 'https'}:
             continue
         # FastEmbed uses HTTPX for the Hub and Requests for the archive fallback.
-        if scheme in {'socks5', 'socks5h'} and find_spec('socksio') and find_spec('socks'):
+        if scheme in {'socks', 'socks5', 'socks5h'} and find_spec('socksio') and find_spec('socks'):
             continue
         return f'{key.upper()}_PROXY'
     return None
+
+
+def normalized_download_environment() -> dict[str, str] | None:
+    """Translate the common SOCKS alias only in a downloader child environment.
+
+    Resolve destination names at the proxy, matching socks5h and avoiding local
+    DNS requests. Preserve credentials, exclusions and every unrelated variable.
+    """
+    environment = os.environ.copy()
+    changed = False
+    for name in ('http_proxy', 'https_proxy', 'all_proxy',
+                 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'):
+        value = environment.get(name, '')
+        if value.partition('://')[0].lower() == 'socks' and '://' in value:
+            environment[name] = 'socks5h://' + value.partition('://')[2]
+            changed = True
+    return environment if changed else None

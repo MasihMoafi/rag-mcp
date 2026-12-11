@@ -63,3 +63,44 @@ def test_search_dependency_error_contract(pipeline, branch):
     getattr(pipeline.vector_db, branch).side_effect = RuntimeError("storage unavailable")
     with pytest.raises(RuntimeError, match="storage unavailable"):
         pipeline.search("evidence")
+
+
+@pytest.mark.parametrize('backend', ['lancedb', 'qdrant'])
+def test_weak_vector_neighbors_do_not_reach_fusion_or_fill_result_limit(pipeline, backend):
+    from rag.relevance import BGE_SMALL_EN_COSINE_FLOOR
+
+    floor = BGE_SMALL_EN_COSINE_FLOOR
+    strong = {'id': 'semantic', 'score': floor}
+    weak = {'id': 'weak', 'score': floor - .01}
+    exact = {'id': 'weak', 'score': 7.5}
+    pipeline.config.update(embed_provider='fastembed', balanced_candidates=True)
+    pipeline.embedding_fn = SimpleNamespace(model_name='BAAI/bge-small-en-v1.5')
+    pipeline.backend_type = backend
+    if backend == 'qdrant':
+        dense_search = pipeline.vector_db.search = Mock()
+        lexical_search = Mock(return_value=[])
+        pipeline.bm25_index = SimpleNamespace(search=lexical_search)
+    else:
+        dense_search = pipeline.vector_db.search_vector
+        lexical_search = pipeline.vector_db.search_fts
+
+    dense_search.return_value = [weak]
+    assert pipeline.search("xyzzy quuxblort") == []
+    dense_search.return_value = [strong, weak]
+    assert pipeline.search("paraphrase") == [strong]
+    lexical_search.return_value = [exact] if backend == 'lancedb' else [(exact, .1)]
+    assert pipeline.search("exact") == [strong, exact]
+
+
+@pytest.mark.parametrize(('provider', 'model', 'metric'), [
+    ('fastembed', 'other-model', 'cosine'),
+    ('openai_compatible', 'BAAI/bge-small-en-v1.5', 'cosine'),
+    ('fastembed', 'BAAI/bge-small-en-v1.5', 'euclidean'),
+    ('fastembed', 'BAAI/bge-small-en-v1.5', 'dot'),
+])
+def test_uncalibrated_dense_score_is_preserved(pipeline, provider, model, metric):
+    row = {'id': 'uncalibrated', 'score': -.1}
+    pipeline.embedding_fn = SimpleNamespace(model_name=model)
+    pipeline.config.update(embed_provider=provider, distance_metric=metric)
+    pipeline.vector_db.search_vector.return_value = [row]
+    assert pipeline.search("paraphrase") == [row]

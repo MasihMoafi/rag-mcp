@@ -1,0 +1,50 @@
+{
+  "calibration": {
+    "passages": [
+      "Reserve a desk in the coworking space through the member portal. Unclaimed reservations expire after thirty minutes.",
+      "An unripe avocado softens faster inside a closed paper bag with a banana.",
+      "Rail passengers may bring one folding bicycle on board free of charge outside rush hour.",
+      "Exchange damaged banknotes at the cashier window by presenting both torn halves.",
+      "The kiln must cool below one hundred degrees before pottery can be removed.",
+      "To recover a forgotten login credential, request a reset link from the account page."
+    ],
+    "queries": [
+      ["Booking a workspace for the day", 0],
+      ["Speeding up avocado ripening", 1],
+      ["Taking a collapsible bike on a train", 2],
+      ["Can I redeem ripped currency?", 3],
+      ["When is it safe to unload fired ceramics?", 4],
+      ["How do I get back into my account if I lost my password?", 5],
+      ["blorp thremwax", null],
+      ["mivzort pelnax", null],
+      ["Northern hemisphere aurora forecast", null],
+      ["Volcanic ash mineral composition", null],
+      ["Jazz saxophone improvisation lessons", null],
+      ["Calculating mortgage amortization", null]
+    ]
+  },
+  "held_out": {
+    "passages": [
+      "Checked suitcases that fail to arrive on the carousel should be reported to the airline baggage counter before leaving the airport.",
+      "Rainwater collected from the greenhouse roof is stored underground and pumped into drip irrigation lines.",
+      "A patron may extend a library loan online twice unless another reader has reserved the volume.",
+      "Punctured inner tubes can be repaired by roughening the rubber, spreading adhesive, and pressing a patch onto the hole.",
+      "A muted smoke detector chirps once a minute when its battery needs replacement.",
+      "Bread dough rises more slowly in a chilly kitchen. Move the covered bowl to a warmer spot for the second proof."
+    ],
+    "queries": [
+      ["Missing luggage after my flight", 0],
+      ["How does the hothouse water its plants?", 1],
+      ["Keeping borrowed books past their due date", 2],
+      ["Fixing a flat bicycle tire", 3],
+      ["Why is my fire alarm beeping?", 4],
+      ["Helping loaves ferment in cold weather", 5],
+      ["xyzzy quuxblort", null],
+      ["zarnix florthuple", null],
+      ["Lunar eclipse visibility in Chile", null],
+      ["Shakespearean sonnet rhyme schemes", null],
+      ["Museum opening hours on Sundays", null],
+      ["Symptoms of nitrogen deficiency in maize", null]
+    ]
+  }
+}

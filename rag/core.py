@@ -16,6 +16,7 @@ from .bm25 import BM25Index
 from .chunking import chunk_text, chunk_document
 from .index_lifecycle import open_or_build
 from .query_lifecycle import QueryLifecycle
+from .relevance import cosine_floor
 
 
 def select_device() -> str:
@@ -231,6 +232,15 @@ class RAGPipeline:
                     tracing.passages('candidates', [dict(doc, score=score) for doc, score in bm25_results])
             print("[RAG V2] Step 5: RRF fusion...")
             with tracing.span('retrieval.rrf', candidate_limit=candidate_k, score_kind='rrf'):
+                floor = cosine_floor(self.config.get('embed_provider'),
+                                     getattr(self.embedding_fn, 'model_name', None),
+                                     dense_attributes['distance_metric'])
+                if floor is not None:
+                    original_count = len(vector_results)
+                    vector_results = [(doc, score) for doc, score in vector_results if score >= floor]
+                    tracing.annotate(dense_cosine_floor=floor,
+                                     dense_rejected_count=original_count - len(vector_results))
+
                 def record_fusion_scores(ranked):
                     tracing.passages('candidates', [dict(doc, score=score) for doc, score in ranked[:candidate_k]])
 
