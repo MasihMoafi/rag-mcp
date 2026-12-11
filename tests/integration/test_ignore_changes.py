@@ -2,7 +2,8 @@ import subprocess
 
 import pytest
 
-from rag import server, workspace_import
+from rag import workspace_import
+from rag import scope as document_scope
 from rag.workspaces import WorkspaceStore
 
 
@@ -12,17 +13,17 @@ def test_ignore_changes_take_effect_in_a_running_server(tmp_path):
     document.write_text('A searchable document.\n')
     rules = tmp_path / '.gitignore'
     rules.write_text('other.md\n')
-    assert str(document) in server._validate_rag_scope(tmp_path).files
+    assert str(document) in document_scope.validate_scope(tmp_path).files
     rules.write_text('document.md\n')
-    assert str(document) not in server._validate_rag_scope(tmp_path).files
+    assert str(document) not in document_scope.validate_scope(tmp_path).files
     rules.write_text('other.md\n')
-    assert str(document) in server._validate_rag_scope(tmp_path).files
+    assert str(document) in document_scope.validate_scope(tmp_path).files
 
 
 def test_warm_scan_reuses_ignore_decisions(tmp_path, monkeypatch):
     subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
     (tmp_path / 'document.md').write_text('content')
-    real_run = server.subprocess.run
+    real_run = subprocess.run
     calls = []
 
     def run(*args, **kwargs):
@@ -30,14 +31,14 @@ def test_warm_scan_reuses_ignore_decisions(tmp_path, monkeypatch):
             calls.append(args[0])
         return real_run(*args, **kwargs)
 
-    monkeypatch.setattr(server.subprocess, 'run', run)
-    server._validate_rag_scope(tmp_path)
+    monkeypatch.setattr(subprocess, 'run', run)
+    document_scope.validate_scope(tmp_path)
     first = len(calls)
-    server._validate_rag_scope(tmp_path)
+    document_scope.validate_scope(tmp_path)
     assert first > 0
     assert len(calls) == first
     (tmp_path / '.gitignore').write_text('document.md\n')
-    assert str(tmp_path / 'document.md') not in server._validate_rag_scope(tmp_path).files
+    assert str(tmp_path / 'document.md') not in document_scope.validate_scope(tmp_path).files
 
 
 def test_git_info_exclude_changes_are_seen(tmp_path):
@@ -45,11 +46,11 @@ def test_git_info_exclude_changes_are_seen(tmp_path):
     document = tmp_path / 'document.md'
     document.write_text('content')
     exclude = tmp_path / '.git' / 'info' / 'exclude'
-    assert str(document) in server._validate_rag_scope(tmp_path).files
+    assert str(document) in document_scope.validate_scope(tmp_path).files
     exclude.write_text('document.md\n')
-    assert str(document) not in server._validate_rag_scope(tmp_path).files
+    assert str(document) not in document_scope.validate_scope(tmp_path).files
     exclude.write_text('other.md\n')
-    assert str(document) in server._validate_rag_scope(tmp_path).files
+    assert str(document) in document_scope.validate_scope(tmp_path).files
 
 
 def test_configured_global_exclude_changes_are_seen(tmp_path):
@@ -61,11 +62,11 @@ def test_configured_global_exclude_changes_are_seen(tmp_path):
     exclude = tmp_path / 'global-ignore'
     exclude.write_text('other.md\n')
     subprocess.run(['git', '-C', str(folder), 'config', 'core.excludesFile', str(exclude)], check=True)
-    assert str(document) in server._validate_rag_scope(folder).files
+    assert str(document) in document_scope.validate_scope(folder).files
     exclude.write_text('document.md\n')
-    assert str(document) not in server._validate_rag_scope(folder).files
+    assert str(document) not in document_scope.validate_scope(folder).files
     exclude.write_text('other.md\n')
-    assert str(document) in server._validate_rag_scope(folder).files
+    assert str(document) in document_scope.validate_scope(folder).files
 
 
 def test_git_worktree_uses_common_info_exclude(tmp_path):
@@ -80,11 +81,11 @@ def test_git_worktree_uses_common_info_exclude(tmp_path):
     document = folder / 'document.md'
     document.write_text('content')
     exclude = repo / '.git' / 'info' / 'exclude'
-    assert str(document) in server._validate_rag_scope(folder).files
+    assert str(document) in document_scope.validate_scope(folder).files
     exclude.write_text('document.md\n')
-    assert str(document) not in server._validate_rag_scope(folder).files
+    assert str(document) not in document_scope.validate_scope(folder).files
     exclude.write_text('other.md\n')
-    assert str(document) in server._validate_rag_scope(folder).files
+    assert str(document) in document_scope.validate_scope(folder).files
 
 
 def test_import_rechecks_ignore_rules_before_publish(tmp_path, monkeypatch):
@@ -113,16 +114,16 @@ def test_index_changes_invalidate_cached_ignore_decision(tmp_path):
     doc.write_text('content')
     subprocess.run(['git', '-C', str(tmp_path), 'add', 'document.md'], check=True)
     (tmp_path / '.gitignore').write_text('document.md\n')
-    assert str(doc) in server._validate_rag_scope(tmp_path).files
+    assert str(doc) in document_scope.validate_scope(tmp_path).files
     subprocess.run(['git', '-C', str(tmp_path), 'rm', '--cached', '-q', 'document.md'], check=True)
-    assert str(doc) not in server._validate_rag_scope(tmp_path).files
+    assert str(doc) not in document_scope.validate_scope(tmp_path).files
 
 
 def test_failed_git_check_is_not_cached_or_treated_as_unignored(tmp_path, monkeypatch):
     subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
     (tmp_path / 'document.md').write_text('content')
     (tmp_path / '.gitignore').write_text('document.md\n')
-    real_run = server.subprocess.run
+    real_run = subprocess.run
     failed = False
     def run(*args, **kwargs):
         nonlocal failed
@@ -130,19 +131,19 @@ def test_failed_git_check_is_not_cached_or_treated_as_unignored(tmp_path, monkey
             failed = True
             raise OSError('git unavailable')
         return real_run(*args, **kwargs)
-    monkeypatch.setattr(server.subprocess, 'run', run)
+    monkeypatch.setattr(subprocess, 'run', run)
     with pytest.raises(ValueError, match='ignore'):
-        server._validate_rag_scope(tmp_path)
-    assert str(tmp_path / 'document.md') not in server._validate_rag_scope(tmp_path).files
+        document_scope.validate_scope(tmp_path)
+    assert str(tmp_path / 'document.md') not in document_scope.validate_scope(tmp_path).files
 
 
 def test_scope_without_git_and_outside_repository(tmp_path, monkeypatch):
     document = tmp_path / 'document.md'
     document.write_text('content')
-    assert str(document) in server._validate_rag_scope(tmp_path).files
+    assert str(document) in document_scope.validate_scope(tmp_path).files
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
-    assert str(document) in server._validate_rag_scope(tmp_path).files
-    assert server._validate_rag_scope(document) is None
+    assert str(document) in document_scope.validate_scope(tmp_path).files
+    assert document_scope.validate_scope(document) is None
 
 
 def test_scope_without_git_inside_repository(tmp_path, monkeypatch):
@@ -150,11 +151,11 @@ def test_scope_without_git_inside_repository(tmp_path, monkeypatch):
     document = tmp_path / 'document.md'
     document.write_text('content')
     (tmp_path / '.gitignore').write_text('document.md\n')
-    assert str(document) not in server._validate_rag_scope(tmp_path).files
+    assert str(document) not in document_scope.validate_scope(tmp_path).files
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
     for scope in (tmp_path, document):
         with pytest.raises(ValueError, match='install git so .gitignore rules are honoured'):
-            server._validate_rag_scope(scope)
+            document_scope.validate_scope(scope)
 
 
 def test_scope_without_git_inside_linked_worktree(tmp_path, monkeypatch):
@@ -163,7 +164,7 @@ def test_scope_without_git_inside_linked_worktree(tmp_path, monkeypatch):
     nested.mkdir()
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
     with pytest.raises(ValueError, match='install git so .gitignore rules are honoured'):
-        server._validate_rag_scope(nested)
+        document_scope.validate_scope(nested)
 
 
 def test_scope_without_git_fails_closed_on_git_directory_marker(tmp_path, monkeypatch):
@@ -172,4 +173,4 @@ def test_scope_without_git_fails_closed_on_git_directory_marker(tmp_path, monkey
     (tmp_path / 'secret.md').write_text('secret')
     monkeypatch.setenv('PATH', str(tmp_path / 'empty-bin'))
     with pytest.raises(ValueError, match='install git so .gitignore rules are honoured'):
-        server._validate_rag_scope(tmp_path)
+        document_scope.validate_scope(tmp_path)

@@ -1,4 +1,4 @@
-from rag.server import _is_git_repository_marker
+from rag.scope import _is_git_repository_marker
 
 
 def test_git_repository_markers(tmp_path):

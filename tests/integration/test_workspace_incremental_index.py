@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import server
+from rag import scope as document_scope
 from rag import core, execution, fetch, openrouter_pipeline
 from rag.workspaces import WorkspaceStore
 from tests.integration.test_incremental_index import RecordingEmbedder
@@ -41,15 +41,15 @@ def workspace(tmp_path, monkeypatch):
 
     def rebuild():
         fetch.reset_pipelines()
-        server._validated_scope_cache.clear()
+        document_scope._validated_scope_cache.clear()
         shutil.rmtree(tmp_path / 'index')
 
-    server._validated_scope_cache.clear()
+    document_scope._validated_scope_cache.clear()
     fetch.reset_pipelines()
     yield SimpleNamespace(save=save, search=search, rebuild=rebuild, embedder=embedder,
                           files=tmp_path / 'workspaces' / 'fixture', index=tmp_path / 'index')
     fetch.reset_pipelines()
-    server._validated_scope_cache.clear()
+    document_scope._validated_scope_cache.clear()
 
 
 def test_an_added_document_is_the_only_text_embedded(workspace):

@@ -7,6 +7,8 @@ from unittest.mock import Mock
 import pytest
 
 import server
+from rag import query as query_service
+from rag import scope as document_scope
 from rag import fetch, openrouter_pipeline as hosted
 
 
@@ -55,7 +57,7 @@ def test_hosted_prompt_scopes_abstention_to_supplied_evidence(monkeypatch, cite_
 def test_synthesis_exception_does_not_leak_private_payload(monkeypatch, tmp_path):
     monkeypatch.setenv('RAG_MCP_TRACE_DIR', 'off')
     monkeypatch.setenv('OPENROUTER_API_KEY', 'fake')
-    monkeypatch.setattr(server, '_validate_rag_scope', lambda *a: None)
+    monkeypatch.setattr(document_scope, 'validate_scope', lambda *a: None)
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', lambda **k: [{'content': 'evidence'}])
     monkeypatch.setattr(hosted, 'synthesize_answer', Mock(side_effect=RuntimeError('private-key and document')))
     response = json.loads(server.query_knowledge_base('question', str(tmp_path)))
@@ -69,7 +71,7 @@ def test_invalid_quote_error_is_distinct_from_provider_availability(monkeypatch,
 
     monkeypatch.setenv('RAG_MCP_TRACE_DIR', 'off')
     monkeypatch.setenv('OPENROUTER_API_KEY', 'fake')
-    monkeypatch.setattr(server, '_validate_rag_scope', lambda *a: None)
+    monkeypatch.setattr(document_scope, 'validate_scope', lambda *a: None)
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', lambda **k: [{'content': 'evidence'}])
     monkeypatch.setattr(hosted, 'synthesize_answer', Mock(side_effect=PassageAnswerError('private document')))
     response = json.loads(server.query_knowledge_base('question', str(tmp_path)))
@@ -287,7 +289,7 @@ def test_without_an_answer_key_the_matching_passages_are_the_result(monkeypatch,
     monkeypatch.setenv('RAG_MCP_TRACE_DIR', 'off')
     monkeypatch.setenv('RAG_MCP_CONFIG', str(tmp_path / 'config.json'))
     monkeypatch.delenv('OPENROUTER_API_KEY', raising=False)
-    monkeypatch.setattr(server, '_validate_rag_scope', lambda *a: None)
+    monkeypatch.setattr(document_scope, 'validate_scope', lambda *a: None)
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', lambda **k: [
         {'content': 'Limits are 10 MiB per file.', 'file_path': str(tmp_path / 'limits.md'), 'location': 'L4-L6'},
         {'content': 'Uploads retry twice.', 'file_path': str(tmp_path / 'retry.md')},
@@ -297,7 +299,7 @@ def test_without_an_answer_key_the_matching_passages_are_the_result(monkeypatch,
     monkeypatch.setattr(hosted, 'synthesize_answer', synthesis)
     response = json.loads(server.query_knowledge_base('What are the limits?', str(tmp_path)))
     assert synthesis.call_count == 0
-    assert response['result'].startswith(server.NO_ANSWER_KEY_NOTE)
+    assert response['result'].startswith(query_service.NO_ANSWER_KEY_NOTE)
     assert 'candidate relevance is unverified' in response['result']
     assert '[1] limits.md (L4-L6)\nLimits are 10 MiB per file.' in response['result']
     assert '[2] retry.md\nUploads retry twice.' in response['result']
@@ -312,7 +314,7 @@ def test_codex_sign_in_writes_the_answer_with_rags_prompt(monkeypatch, tmp_path)
     monkeypatch.setenv('RAG_MCP_CONFIG', str(tmp_path / 'config.json'))
     monkeypatch.delenv('OPENROUTER_API_KEY', raising=False)
     monkeypatch.setattr(codex_answers, 'signed_in', lambda: True)
-    monkeypatch.setattr(server, '_validate_rag_scope', lambda *a: None)
+    monkeypatch.setattr(document_scope, 'validate_scope', lambda *a: None)
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', lambda **k: [{'content': 'Limits are 10 MiB per file.'}])
     sent = []
 

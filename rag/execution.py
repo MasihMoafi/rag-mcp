@@ -16,7 +16,7 @@ from filelock import FileLock, Timeout
 
 from rag import tracing
 from rag.settings import frozen_settings
-from rag.answer_contract import decode_public_answer
+from rag.answer_contract import decode_answer_payload
 from rag.passage_answers import ABSTENTION
 from rag.workspaces import WorkspaceStore
 from rag.run_results import RunResultStore
@@ -139,7 +139,8 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
                 answer_model: str | None = None, configuration_revision: str | None = None,
                 request_hash_override: str | None = None) -> dict[str, Any]:
     """Public adapters select answer/error; private callers can inspect actual evidence."""
-    from rag import server
+    from rag.query import query_documents
+
     run_id = run_id or uuid.uuid4().hex
     if request_hash_override is not None and (not isinstance(request_hash_override, str)
             or not re.fullmatch(r'[0-9a-f]{64}', request_hash_override)):
@@ -281,13 +282,15 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
                     raise
                 except (ValueError, OSError):
                     pass  # Existing scope validation produces the public typed failure.
-            response = server._query_knowledge_base(query, doc_path, extensions, workspace_id,
-                                                    selected_files=selected_files, all_sources=all_sources, cite_sources=client in ('studio', 'cli', 'mcp'),
-                                                    name_sources=client in ('cli', 'mcp'),
-                                                    retrieval_only=mode == 'retrieve', answer_model=answer_model, workspace_store=workspace_store_scope,
-                                                    source_names={path: source['name'] for path, source in source_paths.items()})
+            response = query_documents(
+                query, doc_path, extensions, workspace_id,
+                selected_files=selected_files, all_sources=all_sources,
+                cite_sources=client in ('studio', 'cli', 'mcp'), name_sources=client in ('cli', 'mcp'),
+                retrieval_only=mode == 'retrieve', answer_model=answer_model, workspace_store=workspace_store_scope,
+                source_names={path: source['name'] for path, source in source_paths.items()},
+            )
             with tracing.span('public.boundary'):
-                answer, failed = decode_public_answer(response)
+                answer, failed = decode_answer_payload(response)
                 tracing.annotate(is_error=failed)
             if failed:
                 tracing.fail_current()
@@ -301,7 +304,7 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
                     result['reason'] = (f"Search found {checked} passage{'s' if checked != 1 else ''}, "
                                         "but none of them answers the question." if checked
                                         else 'Search found no passages in the selected sources.')
-            tracing.content('public_result', response)
+            tracing.content('public_result', json.dumps(response))
     except tracing.RunCancelled:
         result.update(status='cancelled', error='Query cancelled.', answer=None)
         evidence.clear()

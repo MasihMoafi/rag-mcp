@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 import server
+from rag import scope as document_scope
 from rag import core, fetch, openrouter_pipeline
 from rag.trace_reader import read_trace
 
@@ -55,10 +56,10 @@ def pipeline(tmp_path, monkeypatch):
 
     monkeypatch.setattr(openrouter_pipeline.urllib.request, 'urlopen', provider)
     fetch.reset_pipelines()
-    server._validated_scope_cache.clear()
+    document_scope._validated_scope_cache.clear()
     yield source, tmp_path / 'traces', requests
     fetch.reset_pipelines()
-    server._validated_scope_cache.clear()
+    document_scope._validated_scope_cache.clear()
 
 
 def test_real_pipeline_trace_matches_synthesis_and_refresh(pipeline, monkeypatch):

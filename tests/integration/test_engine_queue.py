@@ -1,13 +1,13 @@
 """A query that arrives while another is running waits its turn instead of failing with engine_busy
 (Masih, 28 Oct 2026: "make it accept multiple requests")."""
-import json
 import threading
 import time
 
 from filelock import FileLock
 import pytest
 
-from rag import execution, server
+from rag import execution
+from rag import query as query_service
 from rag.workspaces import WorkspaceStore
 
 
@@ -16,7 +16,7 @@ def engine(tmp_path, monkeypatch):
     monkeypatch.setenv('RAG_MCP_WORKSPACE_DIR', str(tmp_path / 'workspaces'))
     monkeypatch.setenv('RAG_MCP_CONFIG', str(tmp_path / 'config.json'))
     monkeypatch.setenv('RAG_MCP_TRACE_DIR', str(tmp_path / 'traces'))
-    monkeypatch.setattr(server, '_query_knowledge_base', lambda *a, **k: json.dumps({'result': 'Friday'}))
+    monkeypatch.setattr(query_service, 'query_documents', lambda *a, **k: {'result': 'Friday'})
     store = WorkspaceStore()
     store.root.mkdir(parents=True, exist_ok=True)
     return store

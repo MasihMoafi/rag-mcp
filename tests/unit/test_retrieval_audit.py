@@ -6,7 +6,9 @@ from unittest.mock import Mock
 import pymupdf
 import pytest
 import rag.openrouter_pipeline as hosted
-from rag import embeddings, fetch, server
+from rag import embeddings, fetch
+from rag import query as query_service
+from rag import scope as document_scope
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +33,7 @@ def test_large_pdf_is_budgeted_by_pages_not_bytes(tmp_path, monkeypatch):
     with pdf.open("ab") as padding:  # Images and fonts inflate bytes, not text.
         padding.write(b"\0" * 400_000)
     monkeypatch.setenv("RAG_MCP_MAX_TOKENS", "50000")
-    server._validate_rag_scope(pdf)
+    document_scope.validate_scope(pdf)
 
 
 def test_pdf_with_too_many_pages_still_hits_the_budget(tmp_path, monkeypatch):
@@ -39,7 +41,7 @@ def test_pdf_with_too_many_pages_still_hits_the_budget(tmp_path, monkeypatch):
     write_pdf(pdf, 3)
     monkeypatch.setenv("RAG_MCP_MAX_TOKENS", "2000")
     with pytest.raises(ValueError, match="token limit"):
-        server._validate_rag_scope(pdf)
+        document_scope.validate_scope(pdf)
 
 
 def run_multipart_query(tmp_path, monkeypatch, top):
@@ -64,7 +66,7 @@ def run_multipart_query(tmp_path, monkeypatch, top):
         return "answer"
 
     monkeypatch.setattr(hosted, "synthesize_answer", answer)
-    server._query_knowledge_base(
+    query_service.query_documents(
         "What is alpha? How does beta work?", str(source), None
     )
     return seen["passages"]

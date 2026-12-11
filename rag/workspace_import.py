@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 from rag.parsing import extract_content
-from rag.server import _normalize_path, _validate_rag_scope
+from rag.scope import normalize_path, validate_scope
 from rag.workspaces import WorkspaceConflict, WorkspaceStore
 
 
@@ -60,8 +60,8 @@ def import_workspace_sources(store: WorkspaceStore, workspace_id: str, path: Pat
         observed = store.get(workspace_id)['revision'] if manifest_path.exists() else None
         if observed != expected_revision:
             raise WorkspaceConflict('Workspace changed in another client. Reload before importing.')
-    path = Path(_normalize_path(str(path)))
-    scope = _validate_rag_scope(path, extensions)
+    path = Path(normalize_path(str(path)))
+    scope = validate_scope(path, extensions)
     files = sorted(scope.files) if scope is not None else [str(path)]
     if not files:
         raise ValueError('No readable documents found in the selected scope.')
