@@ -953,9 +953,9 @@ def _main(
     if query_fn is None:
         if not args.workspace:
             # Refuse an unsafe folder before setup can probe or download a model.
-            from rag.server import _validate_rag_scope
+            from rag.scope import validate_scope
             try:
-                scope = _validate_rag_scope(path, args.extensions)
+                scope = validate_scope(path, args.extensions)
                 if scope is not None and not scope.files:
                     raise ValueError("No readable documents found in the selected scope.")
             except (ValueError, OSError) as error:

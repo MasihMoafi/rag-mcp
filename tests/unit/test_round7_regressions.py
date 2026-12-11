@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from rag import cli_agents, server
+from rag import query as query_service
+from rag import scope as document_scope
 from rag.cli import main
 from rag.workspaces import WorkspaceStore
 
@@ -23,7 +25,7 @@ def test_workspace_type_filter_reaches_cli_and_mcp(tmp_path, monkeypatch):
         {'id': 'py', 'name': 'default_store_smoke.py', 'sourceType': 'python', 'content': 'alpha private'},
     ])
     calls = []
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kw: calls.append(kw) or 'answer'))
     output = io.StringIO()
     assert main(['query', 'alpha', '--workspace', 'book', '--type', 'md', '--format', 'json'],
@@ -83,11 +85,11 @@ def test_folder_skips_missing_office_parser_and_explicit_file_reports_it(tmp_pat
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', retrieve)
     from rag import openrouter_pipeline
     monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer', lambda query, values, config: values[0]['content'])
-    result = json.loads(server._query_knowledge_base('What changed?', str(corpus)))
+    result = query_service.query_documents('What changed?', str(corpus))
     assert 'release shipped' in result['result']
     assert all(term in result['result'] for term in ('data.csv', 'report.docx', 'ragmcp-cli[office]'))
     for name in ('data.csv', 'report.docx'):
-        explicit = json.loads(server._query_knowledge_base('What changed?', str(corpus / name)))
+        explicit = query_service.query_documents('What changed?', str(corpus / name))
         assert name in explicit['error'] and 'ragmcp-cli[office]' in explicit['error']
 
 
@@ -98,12 +100,12 @@ def test_explicit_noise_file_is_searchable(tmp_path, monkeypatch, name):
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text('This test covers the release.')
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', lambda **kw: 'This test covers the release.')
-    result = json.loads(server._query_knowledge_base('What does this test cover?', str(source)))
+    result = query_service.query_documents('What does this test cover?', str(source))
     assert result['result'] == 'This test covers the release.'
     if name.startswith('migrations/'):
-        assert str(source) not in server._validate_rag_scope(tmp_path).files
+        assert str(source) not in document_scope.validate_scope(tmp_path).files
     else:
-        assert str(source) in server._validate_rag_scope(tmp_path).files
+        assert str(source) in document_scope.validate_scope(tmp_path).files
 
 
 def test_claude_reconnect_removes_private_backup_after_success(tmp_path, monkeypatch):

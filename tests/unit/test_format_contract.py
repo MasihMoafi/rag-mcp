@@ -1,6 +1,6 @@
-import server
 import pytest
 from rag import fetch
+from rag import scope as document_scope
 
 
 SUPPORTED = tuple('.rs .toml .yaml .yml .py .md .txt .json .js .ts .tsx .jsx .c .h .cpp .hpp .go .sh .bash .zsh .css .html .sql .java .kt .proto .pdf .ipynb .rst .ini .cfg .conf .docx .pptx .xlsx .csv'.split())
@@ -15,7 +15,7 @@ def test_traversal_failure_cannot_return_partial_scope(tmp_path, monkeypatch, en
     unreadable = tmp_path / 'restricted'
     unreadable.mkdir()
     failure = PermissionError('injected traversal failure')
-    monkeypatch.setattr(server, '_validated_scope_cache', {})
+    monkeypatch.setattr(document_scope, '_validated_scope_cache', {})
     operation = 'scandir' if entrypoint == 'mcp' else 'listdir'
     original = getattr(discovery.os, operation)
 
@@ -27,11 +27,11 @@ def test_traversal_failure_cannot_return_partial_scope(tmp_path, monkeypatch, en
     monkeypatch.setattr(discovery.os, operation, fail_selected)
     with pytest.raises(PermissionError) as caught:
         if entrypoint == 'mcp':
-            server._validate_rag_scope(tmp_path)
+            document_scope.validate_scope(tmp_path)
         else:
             discovery.find_all_indexable_files(str(tmp_path))
     assert caught.value is failure
-    assert not server._validated_scope_cache
+    assert not document_scope._validated_scope_cache
 
 
 def test_mcp_stat_failure_cannot_cache_partial_scope(tmp_path, monkeypatch):
@@ -41,7 +41,7 @@ def test_mcp_stat_failure_cannot_cache_partial_scope(tmp_path, monkeypatch):
     document.write_text('evidence')
     original = Path.stat
     failure = OSError('injected stat failure')
-    monkeypatch.setattr(server, '_validated_scope_cache', {})
+    monkeypatch.setattr(document_scope, '_validated_scope_cache', {})
 
     def fail_selected(path, *args, **kwargs):
         if path == document and kwargs.get('follow_symlinks', True):
@@ -50,9 +50,9 @@ def test_mcp_stat_failure_cannot_cache_partial_scope(tmp_path, monkeypatch):
 
     monkeypatch.setattr(Path, 'stat', fail_selected)
     with pytest.raises(OSError) as caught:
-        server._validate_rag_scope(tmp_path)
+        document_scope.validate_scope(tmp_path)
     assert caught.value is failure
-    assert not server._validated_scope_cache
+    assert not document_scope._validated_scope_cache
 
 
 @pytest.mark.parametrize('count', [500, 501])
@@ -60,26 +60,26 @@ def test_mcp_rejects_overflow_without_caching_partial_manifest(tmp_path, monkeyp
     # Pin the cap so this asserts the overflow mechanism rather than whatever the
     # shipped default happens to be.
     monkeypatch.setenv('RAG_MCP_MAX_FILES', '500')
-    monkeypatch.setattr(server, '_validated_scope_cache', {})
+    monkeypatch.setattr(document_scope, '_validated_scope_cache', {})
     for index in range(count):
         (tmp_path / f'doc-{index}.txt').touch()
     (tmp_path / 'test_excluded.py').touch()
     if count == 501:
         with pytest.raises(ValueError, match='500-document limit'):
-            server._validate_rag_scope(tmp_path)
-        assert not server._validated_scope_cache
+            document_scope.validate_scope(tmp_path)
+        assert not document_scope._validated_scope_cache
     else:
-        assert len(server._validate_rag_scope(tmp_path).files) == 500
+        assert len(document_scope.validate_scope(tmp_path).files) == 500
 
 
 def test_server_and_fetch_preserve_existing_format_contract(tmp_path):
     assert fetch._INDEXABLE_EXTENSIONS == SUPPORTED
-    assert server._INDEXABLE_EXTENSIONS == set(SUPPORTED)
+    assert document_scope._INDEXABLE_EXTENSIONS == set(SUPPORTED)
     for extension in SUPPORTED:
         (tmp_path / ('source' + extension.upper())).write_text('evidence')
     (tmp_path / 'source.tex').write_text('unsupported in directory discovery')
-    server._validated_scope_cache.clear()
-    manifest = server._validate_rag_scope(tmp_path)
+    document_scope._validated_scope_cache.clear()
+    manifest = document_scope.validate_scope(tmp_path)
     assert set(manifest.files) == set(fetch.find_all_indexable_files(str(tmp_path)))
     assert len(manifest.files) == len(SUPPORTED)
 

@@ -217,13 +217,13 @@ def test_import_rejects_symlink_swap_after_scope_validation(tmp_path, monkeypatc
     outside = tmp_path / 'private.md'
     outside.write_text('Private text.')
     monkeypatch.setenv('RAG_MCP_ALLOWED_ROOTS', str(allowed))
-    validate = workspace_import._validate_rag_scope
+    validate = workspace_import.validate_scope
     def swap(path, extensions=None):
         result = validate(path, extensions)
         source.unlink()
         source.symlink_to(outside)
         return result
-    monkeypatch.setattr(workspace_import, '_validate_rag_scope', swap)
+    monkeypatch.setattr(workspace_import, 'validate_scope', swap)
     store = WorkspaceStore(tmp_path / 'store')
     with pytest.raises(ValueError):
         workspace_import.import_workspace_sources(store, 'book', source)

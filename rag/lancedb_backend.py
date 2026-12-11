@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List
 
 import lancedb
 import pyarrow as pa
+from .bm25 import prose_keyword_query
 from .backend_embeddings import embed_batch, embed_single
 
 
@@ -275,7 +276,8 @@ class LanceDBBackend:
                     words = " ".join(stripped.replace('"', " ").split())
                     results = keyword_search(words, fts_columns) if words else []
             else:
-                results = keyword_search(query, fts_columns)
+                terms = prose_keyword_query(query) if self.keyword_stemming else query
+                results = keyword_search(terms, fts_columns)
             formatted = []
             for hit in results:
                 score = hit.get("_score", 1.0)

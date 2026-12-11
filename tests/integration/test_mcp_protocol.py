@@ -51,6 +51,20 @@ def exchange(environ, *messages):
     return [json.loads(line) for line in process.stdout.splitlines()]
 
 
+def test_cli_answers_a_file_query_without_the_mcp_transport(environ, tmp_path):
+    source = tmp_path / 'schedule.md'
+    source.write_text('Cedar Lantern opens Friday.')
+    environ['RAG_MCP_ANSWER_PROVIDER'] = 'off'
+    run = subprocess.run(
+        [sys.executable, '-c',
+         'import sys; sys.modules["rag.server"] = None; from rag.cli import main; sys.exit(main())',
+         'query', 'Cedar Lantern', '--path', str(source), '--format', 'json'],
+        cwd=tmp_path, env=environ, text=True, capture_output=True, timeout=30, check=True,
+    )
+    answer = json.loads(run.stdout)['result']
+    assert source.name in answer and 'Cedar Lantern opens Friday.' in answer
+
+
 def test_modern_client_calls_tools_before_discovery(environ):
     replies = {reply['id']: reply['result'] for reply in exchange(
         environ, call(1, 'get_workspaces'), request(2, 'server/discover'), request(3, 'tools/list'))}

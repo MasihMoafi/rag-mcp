@@ -47,8 +47,14 @@ must remain retrieval-only.
 
 FastEmbed respects HTTP/HTTPS proxies and `NO_PROXY`; importing local
 database backends does not remove proxy variables. If a download proxy is
-unsupported (for example, `socks://`, or SOCKS without its transport extras),
-FastEmbed tries its cache only. A cache miss reports the proxy variable
-without exposing its URL or credentials, and setup saves no configuration.
-Use a supported HTTP/HTTPS proxy or prepare the model cache through a
-working download environment. Rag never silently bypasses the proxy.
+unsupported, FastEmbed tries its cache only. A cache miss reports the proxy
+variable without exposing its URL or credentials.
+
+The light install includes the SOCKS transports. For the common `socks://`
+alias, Rag first tries the cache, then downloads in a separate process using
+`socks5h://` so destination DNS is resolved by the proxy. Only that child gets
+the normalized proxy settings; credentials, `NO_PROXY` exclusions and the
+parent process environment remain unchanged. The child downloads model files
+without inference; the parent loads them from the cache. `socks5://` and
+`socks5h://` use the same isolated download path. The child disables the optional
+Xet transfer backend so older Xet installations cannot break SOCKS downloads. Rag never silently bypasses the proxy.

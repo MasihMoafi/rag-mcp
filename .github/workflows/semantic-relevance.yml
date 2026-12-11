@@ -1,0 +1,41 @@
+name: Semantic relevance
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'rag/core.py'
+      - 'rag/bm25.py'
+      - 'rag/relevance.py'
+      - 'rag/embeddings.py'
+      - 'rag/lancedb_backend.py'
+      - 'evals/experiments/bge-relevance/**'
+      - '.github/workflows/semantic-relevance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  bge-small:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.8.22'
+      - run: uv sync --python 3.10
+      - name: Calibrate and check FastEmbed cosine admission
+        run: .venv/bin/python evals/experiments/bge-relevance/run.py "$RUNNER_TEMP/relevance.json"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: bge-relevance
+          path: |
+            ${{ runner.temp }}/relevance.json
+            uv.lock

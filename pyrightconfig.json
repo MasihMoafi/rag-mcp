@@ -4,6 +4,8 @@
     "rag/cli_agents.py",
     "rag/settings.py",
     "rag/server.py",
+    "rag/query.py",
+    "rag/scope.py",
     "rag/mcp_stdio.py"
   ],
   "typeCheckingMode": "strict",

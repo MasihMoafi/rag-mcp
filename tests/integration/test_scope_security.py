@@ -6,6 +6,8 @@ import sys
 import pytest
 
 from rag import server
+from rag import query as query_service
+from rag import scope as document_scope
 
 
 def test_explicit_files_obey_scan_filters(tmp_path, monkeypatch):
@@ -15,19 +17,19 @@ def test_explicit_files_obey_scan_filters(tmp_path, monkeypatch):
         (tmp_path / name).write_text('searchable content')
     (tmp_path / '.private').mkdir()
     (tmp_path / '.private' / 'secret.md').write_text('private')
-    monkeypatch.setattr(server, 'workspace_root', tmp_path)
-    assert server._validate_rag_scope(tmp_path / 'allowed.md') is None
-    assert server._validate_rag_scope(tmp_path / 'test_secret.py') is None
+    monkeypatch.setattr(document_scope, 'workspace_root', tmp_path)
+    assert document_scope.validate_scope(tmp_path / 'allowed.md') is None
+    assert document_scope.validate_scope(tmp_path / 'test_secret.py') is None
     for name in ['.hidden.md', 'ignored.md']:
         with pytest.raises(ValueError):
-            server._validate_rag_scope(tmp_path / name)
+            document_scope.validate_scope(tmp_path / name)
     with pytest.raises(ValueError):
-        server._validate_rag_scope(tmp_path / '.private' / 'secret.md')
+        document_scope.validate_scope(tmp_path / '.private' / 'secret.md')
     with pytest.raises(ValueError):
-        server._validate_rag_scope(tmp_path / '.private')
+        document_scope.validate_scope(tmp_path / '.private')
     monkeypatch.setenv('RAG_MCP_MAX_TOKENS', '1')
     with pytest.raises(ValueError, match='token limit'):
-        server._validate_rag_scope(tmp_path / 'large.md')
+        document_scope.validate_scope(tmp_path / 'large.md')
 
 
 def test_allowed_roots_confines_absolute_relative_and_symlink_paths(tmp_path, monkeypatch):
@@ -39,17 +41,17 @@ def test_allowed_roots_confines_absolute_relative_and_symlink_paths(tmp_path, mo
     (root / 'folder').mkdir()
     (root / 'folder' / 'inside.md').write_text('inside')
     (root / 'folder-link').symlink_to(root / 'folder', target_is_directory=True)
-    monkeypatch.setattr(server, 'workspace_root', root)
+    monkeypatch.setattr(document_scope, 'workspace_root', root)
     monkeypatch.setenv('RAG_MCP_ALLOWED_ROOTS', str(root))
-    assert server._normalize_path('ok.md') == str(root / 'ok.md')
-    assert server._normalize_path(str(root / 'ok.md')) == str(root / 'ok.md')
+    assert document_scope.normalize_path('ok.md') == str(root / 'ok.md')
+    assert document_scope.normalize_path(str(root / 'ok.md')) == str(root / 'ok.md')
     for name in ['../outside.md', str(tmp_path / 'outside.md'), 'link.md']:
         with pytest.raises(ValueError, match='allowed roots'):
-            server._normalize_path(name)
+            document_scope.normalize_path(name)
     with pytest.raises(ValueError, match='Symbolic links'):
-        server._normalize_path('folder-link/inside.md')
+        document_scope.normalize_path('folder-link/inside.md')
     monkeypatch.delenv('RAG_MCP_ALLOWED_ROOTS')
-    assert server._normalize_path('../outside.md') == str(tmp_path / 'outside.md')
+    assert document_scope.normalize_path('../outside.md') == str(tmp_path / 'outside.md')
 
 
 def test_mcp_import_enforces_allowed_roots(tmp_path):
@@ -97,6 +99,6 @@ def test_direct_query_rejects_file_swapped_after_scope_validation(tmp_path, monk
         return ingestion.build_documents(pipeline, [str(source)])
 
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', retrieve)
-    result = json.loads(server._query_knowledge_base('evidence', str(source), retrieval_only=True))
+    result = query_service.query_documents('evidence', str(source), retrieval_only=True)
     assert 'retrieval failed' in result['error']
     assert parsed == []

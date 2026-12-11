@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from rag import server
+from rag import query as query_service
 from rag.cli import main
 from rag.workspaces import WorkspaceStore
 
@@ -98,13 +99,13 @@ def test_instruction_content_retrieves_backup_schedule_bm25(tmp_path, monkeypatc
     monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer', lambda query, docs, config: docs[0]['content'] if docs else 'No relevant information found.')
     source = tmp_path / 'facts.txt'
     source.write_text('backup schedule: nightly')
-    result = json.loads(server._query_knowledge_base('What is the retention period? For each system, give the backup schedule.', str(source)))
+    result = query_service.query_documents('What is the retention period? For each system, give the backup schedule.', str(source))
     assert 'backup schedule: nightly' in result['result']
-    result = json.loads(server._query_knowledge_base('What is the retention period? Return the backup schedule as JSON.', str(source)))
+    result = query_service.query_documents('What is the retention period? Return the backup schedule as JSON.', str(source))
     assert 'backup schedule: nightly' in result['result']
-    result = json.loads(server._query_knowledge_base('What is the retention period? Give the backup schedule with citations.', str(source)))
+    result = query_service.query_documents('What is the retention period? Give the backup schedule with citations.', str(source))
     assert 'backup schedule: nightly' in result['result']
-    result = json.loads(server._query_knowledge_base('What is the retention period? Give the backup schedule with citations and retention details.', str(source)))
+    result = query_service.query_documents('What is the retention period? Give the backup schedule with citations and retention details.', str(source))
     assert 'backup schedule: nightly' in result['result']
 
 
@@ -115,15 +116,15 @@ def test_noise_only_folder_is_searchable_but_mixed_folder_skips_noise(tmp_path, 
     (folder / 'test_login.py').write_text('Login covers password checks.')
     calls = []
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', lambda **kw: calls.append(kw) or 'Login covers password checks.')
-    result = json.loads(server._query_knowledge_base('What does login cover?', str(folder)))
+    result = query_service.query_documents('What does login cover?', str(folder))
     assert 'Login covers' in result['result']
     assert [Path(p).name for p in calls[-1]['doc_path']] == ['test_login.py']
     (folder / 'login.py').write_text('Login handles sign in.')
-    result = json.loads(server._query_knowledge_base('What does login cover?', str(folder)))
+    result = query_service.query_documents('What does login cover?', str(folder))
     assert 'result' in result
     assert [Path(p).name for p in calls[-1]['doc_path']] == ['login.py']
     (folder / 'login.py').rename(folder / 'login.md')
-    result = json.loads(server._query_knowledge_base('What does login cover?', str(folder), extensions=['py']))
+    result = query_service.query_documents('What does login cover?', str(folder), extensions=['py'])
     assert 'error' in result
 
 

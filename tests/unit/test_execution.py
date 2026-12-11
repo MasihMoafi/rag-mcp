@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 import server
+from rag import query as query_service
 from rag.execution import execute_run, retrieval_response
 from rag.workspaces import WorkspaceStore
 
@@ -39,7 +40,7 @@ def test_public_and_private_clients_use_same_execution(workspace, monkeypatch):
     def fetch(**kwargs):
         calls.append(kwargs)
         return [{'content': 'Cedar Lantern opens Friday.', 'file_path': str(source), 'score': .7}]
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
     monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer', lambda *_: 'It opens Friday.')
     private = execute_run('When?', workspace_id='book', client='studio')
     public = json.loads(server.query_knowledge_base('When?', workspace_id='book'))
@@ -60,7 +61,7 @@ def test_public_and_private_clients_use_same_execution(workspace, monkeypatch):
 def test_workspace_passage_answer_names_imported_source(workspace, monkeypatch):
     from rag import openrouter_pipeline
     source = stored_path(workspace, 'chapter')
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: [{'content': 'Cedar Lantern opens Friday.',
             'file_path': str(source), 'location': 'L1'}]))
     monkeypatch.setattr(openrouter_pipeline, 'openrouter_key', lambda _: 'fake')
@@ -76,7 +77,7 @@ def test_workspace_passage_answer_names_imported_source(workspace, monkeypatch):
 def test_first_saved_run_uses_gateway_request_fingerprint(workspace, monkeypatch):
     from rag.run_results import RunResultStore
 
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: []))
     result = execute_run('When?', workspace_id='book', client='studio', mode='retrieve',
                          request_hash_override='f' * 64)
@@ -104,7 +105,7 @@ def test_runtime_manifest_is_private_and_failure_does_not_break_search(workspace
     from rag import provenance
     from rag.trace_reader import read_trace
     source = next(workspace.resolve('book').iterdir())
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: [{'content': 'Cedar Lantern opens Friday.', 'file_path': str(source)}]))
     private_manifest = {'sha256': 'a' * 64, 'dependencies': {'packages': [{'name': 'private-package', 'version': '1'}]}}
     monkeypatch.setattr(provenance, 'runtime_manifest', lambda: private_manifest)
@@ -128,7 +129,7 @@ def test_runtime_manifest_is_private_and_failure_does_not_break_search(workspace
 def test_cancelled_run_does_not_start_retrieval(workspace, monkeypatch):
     from threading import Event
     cancelled = Event(); cancelled.set()
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: pytest.fail('Cancelled run must not start retrieval'))
+    monkeypatch.setattr(query_service, 'import_module', lambda _: pytest.fail('Cancelled run must not start retrieval'))
     result = execute_run('When?', workspace_id='book', client='studio', cancelled=cancelled)
     assert result['status'] == 'cancelled'
     assert result['answer'] is None
@@ -137,7 +138,7 @@ def test_cancelled_run_does_not_start_retrieval(workspace, monkeypatch):
 
 
 def test_revision_and_source_selection_fail_before_retrieval(workspace, monkeypatch):
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: pytest.fail('Invalid scope retrieved'))
+    monkeypatch.setattr(query_service, 'import_module', lambda _: pytest.fail('Invalid scope retrieved'))
     rejected = execute_run('When?', workspace_id='book', workspace_revision='stale')
     assert rejected['code'] == 'workspace_conflict'
     from rag.trace_reader import read_trace
@@ -156,7 +157,7 @@ def test_selected_source_and_unicode_location(workspace, monkeypatch):
     def fetch(**kwargs):
         assert kwargs['doc_path'] == [str(source)]
         return [{'content': 'Friday.', 'file_path': str(source), 'start_line': 2}]
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
     monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer', lambda *_: 'Friday. [1]')
     result = execute_run('When?', workspace_id='book', source_ids=['chapter'], client='studio')
     assert result['status'] == 'success'
@@ -172,7 +173,7 @@ def test_repeated_passage_uses_verified_index_offsets(workspace, monkeypatch):
     ], expected_revision=old['revision'])
     source = stored_path(workspace, 'chapter')
     start = content.rfind('Cedar.')
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: [{
             'content': 'Cedar.', 'original_content': 'Cedar.', 'file_path': str(source),
             'start_line': 1, 'start_offset': start, 'end_offset': start + len('Cedar.'),
@@ -191,7 +192,7 @@ def test_repeated_passage_without_valid_offsets_stays_unlinked(workspace, monkey
         {'id': 'chapter', 'name': 'chapter.txt', 'sourceType': 'text', 'content': 'Cedar. Cedar.'},
     ], expected_revision=old['revision'])
     source = stored_path(workspace, 'chapter')
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: [{
             'content': 'Cedar.', 'file_path': str(source), 'start_line': 1, **offsets,
         }]))
@@ -215,7 +216,7 @@ def test_cancel_after_retrieval_never_calls_generation(workspace, monkeypatch):
     def fetch(**kwargs):
         cancelled.set()
         return []
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
     monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer', lambda *_: pytest.fail('Cancelled run generated'))
     assert execute_run('When?', workspace_id='book', cancelled=cancelled)['status'] == 'cancelled'
 
@@ -223,7 +224,7 @@ def test_cancel_after_retrieval_never_calls_generation(workspace, monkeypatch):
 def test_retrieval_mode_saves_evidence_without_generation(workspace, monkeypatch):
     from rag import openrouter_pipeline
     source = next(workspace.resolve('book').iterdir())
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: [{'content': 'Cedar Lantern opens Friday.', 'file_path': str(source)}]))
     monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer', lambda *_: pytest.fail('Retrieval-only run must not generate'))
     result = execute_run('When?', workspace_id='book', client='studio', mode='retrieve')
@@ -237,7 +238,7 @@ def test_retrieval_mode_saves_evidence_without_generation(workspace, monkeypatch
 def test_comparison_model_override_is_private_to_run_and_rejects_stale_config(workspace, monkeypatch):
     from rag import openrouter_pipeline, settings
     source = next(workspace.resolve('book').iterdir())
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: [{'content': 'Cedar Lantern opens Friday.', 'file_path': str(source)}]))
     models = []
     def synthesize(query, passages, config):
@@ -271,7 +272,7 @@ def test_verified_passages_report_source_lines_but_only_for_the_file_s_own_text(
             {'content': 'Two.\nThree.', 'file_path': str(stored_path(workspace, 'notes')), 'start_line': 2},
             {'content': 'Beta.', 'file_path': str(stored_path(workspace, 'paper')), 'start_line': 2},
         ]
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(fetchExternalKnowledge=fetch))
     result = execute_run('Which lines?', workspace_id='book', client='studio', mode='retrieve')
     notes, paper = result['retrieved_passages']
     assert (notes['start_line'], notes['end_line']) == (2, 3)
@@ -295,7 +296,7 @@ def test_a_refusal_says_why(workspace, monkeypatch, scope, found, reason):
     from rag.answer_contract import decode_public_answer
     source = stored_path(workspace, 'chapter')
     passages = [{'content': 'Cedar Lantern opens Friday.', 'file_path': str(source)}] * found
-    monkeypatch.setattr(server.importlib, 'import_module', lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, 'import_module', lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=lambda **kwargs: passages))
     monkeypatch.setattr(openrouter_pipeline, 'synthesize_answer', lambda *_: ABSTENTION)
     target = {'workspace_id': 'book'} if scope == 'workspace' else {'doc_path': str(source)}

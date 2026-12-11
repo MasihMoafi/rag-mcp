@@ -5,6 +5,19 @@ import re
 from collections import Counter
 from typing import Any, Dict, List, Tuple
 
+from tantivy import Filter, TextAnalyzerBuilder, Tokenizer
+
+
+def prose_keyword_query(text: str) -> str:
+    """Remove stop words from ordinary English prose before keyword retrieval."""
+    # Leave quoted phrases, identifiers, operators and exact code syntax to FTS.
+    if not re.fullmatch(r"[a-zA-Z0-9\s,']+[.!?]?", text) or re.search(r"\b(?:AND|OR|NOT)\b", text):
+        return text
+    analyzer = (TextAnalyzerBuilder(Tokenizer.simple()).filter(Filter.lowercase())
+                .filter(Filter.stopword("english")).build())
+    words = analyzer.analyze(text)
+    return " ".join(words) or text
+
 
 class BM25Index:
     """

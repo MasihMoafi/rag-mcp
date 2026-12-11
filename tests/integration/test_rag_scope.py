@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import os
 import sys
 import tempfile
 import types
@@ -8,6 +9,8 @@ import types
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import server
+from rag import query as query_service
+from rag import scope as document_scope
 
 
 def test_folder_manifest_excludes_linked_files_and_directories(tmp_path):
@@ -19,43 +22,43 @@ def test_folder_manifest_excludes_linked_files_and_directories(tmp_path):
     outside.write_text('private')
     (scope / 'linked.md').symlink_to(outside)
     (scope / 'cycle').symlink_to(scope, target_is_directory=True)
-    manifest = server._validate_rag_scope(scope)
+    manifest = document_scope.validate_scope(scope)
     assert manifest.files == (str(local),)
 
 
 def test_query_requires_an_explicit_document_scope() -> None:
-    original_workspace = server.workspace_root
-    original_import = server.importlib.import_module
+    original_workspace = document_scope.workspace_root
+    original_import = query_service.import_module
     captured = {}
     try:
         with tempfile.TemporaryDirectory() as directory:
-            server.workspace_root = Path(directory)
-            server.importlib.import_module = lambda _name: types.SimpleNamespace(
+            document_scope.workspace_root = Path(directory)
+            query_service.import_module = lambda _name: types.SimpleNamespace(
                 fetchExternalKnowledge=lambda **kwargs: captured.update(kwargs) or "ok"
             )
             assert "doc_path must name an explicit supported file" in json.loads(
                 server.query_knowledge_base("find context")
             )["error"]
     finally:
-        server.workspace_root = original_workspace
-        server.importlib.import_module = original_import
+        document_scope.workspace_root = original_workspace
+        query_service.import_module = original_import
 
     assert captured == {}
 
 
 def test_explicit_path_keeps_its_scope() -> None:
-    original_import = server.importlib.import_module
+    original_import = query_service.import_module
     captured = {}
     try:
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "facts.md").write_text("Scoped evidence.")
-            server.importlib.import_module = lambda _name: types.SimpleNamespace(
+            query_service.import_module = lambda _name: types.SimpleNamespace(
                 fetchExternalKnowledge=lambda **kwargs: captured.update(kwargs) or "ok"
             )
             server.query_knowledge_base("find context", directory)
             assert captured["doc_path"] == [str(Path(directory).resolve() / "facts.md")]
     finally:
-        server.importlib.import_module = original_import
+        query_service.import_module = original_import
 
 
 def test_node_modules_scope_has_clear_recovery() -> None:
@@ -69,8 +72,8 @@ def test_node_modules_scope_has_clear_recovery() -> None:
 
 
 def test_depth_limit_has_clear_recovery() -> None:
-    original = server.os.environ.get("RAG_MCP_MAX_DEPTH")
-    server.os.environ["RAG_MCP_MAX_DEPTH"] = "1"
+    original = os.environ.get("RAG_MCP_MAX_DEPTH")
+    os.environ["RAG_MCP_MAX_DEPTH"] = "1"
     try:
         with tempfile.TemporaryDirectory() as directory:
             nested = Path(directory) / "one" / "two"
@@ -78,34 +81,34 @@ def test_depth_limit_has_clear_recovery() -> None:
             output = server.query_knowledge_base("find context", directory)
     finally:
         if original is None:
-            server.os.environ.pop("RAG_MCP_MAX_DEPTH", None)
+            os.environ.pop("RAG_MCP_MAX_DEPTH", None)
         else:
-            server.os.environ["RAG_MCP_MAX_DEPTH"] = original
+            os.environ["RAG_MCP_MAX_DEPTH"] = original
 
     assert "configured 1-folder depth limit" in output
     assert "RAG_MCP_MAX_DEPTH" in output
 
 
 def test_token_limit_prefers_narrowing_to_raising_the_limit() -> None:
-    original = server.os.environ.get("RAG_MCP_MAX_TOKENS")
-    server.os.environ["RAG_MCP_MAX_TOKENS"] = "1"
+    original = os.environ.get("RAG_MCP_MAX_TOKENS")
+    os.environ["RAG_MCP_MAX_TOKENS"] = "1"
     try:
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "canonical.md").write_text("enough text", encoding="utf-8")
             output = server.query_knowledge_base("find context", directory)
     finally:
         if original is None:
-            server.os.environ.pop("RAG_MCP_MAX_TOKENS", None)
+            os.environ.pop("RAG_MCP_MAX_TOKENS", None)
         else:
-            server.os.environ["RAG_MCP_MAX_TOKENS"] = original
+            os.environ["RAG_MCP_MAX_TOKENS"] = original
 
     assert "Retry with doc_path set to the canonical file or a smaller folder" in output
     assert "only when the broader corpus is deliberate" in output
 
 
 def test_repeated_scope_queries_reuse_manifest_and_invalidate_on_change() -> None:
-    original_import = server.importlib.import_module
-    original_walk = server.os.walk
+    original_import = query_service.import_module
+    original_walk = os.walk
     captured = []
     walk_count = 0
 
@@ -121,9 +124,9 @@ def test_repeated_scope_queries_reuse_manifest_and_invalidate_on_change() -> Non
             scope = Path(directory)
             first_file = scope / "first.md"
             first_file.write_text("first document\n", encoding="utf-8")
-            server._validated_scope_cache.clear()
-            server.os.walk = counting_walk
-            server.importlib.import_module = lambda _name: types.SimpleNamespace(
+            document_scope._validated_scope_cache.clear()
+            os.walk = counting_walk
+            query_service.import_module = lambda _name: types.SimpleNamespace(
                 fetchExternalKnowledge=lambda **kwargs: captured.append(kwargs) or "ok"
             )
 
@@ -144,6 +147,6 @@ def test_repeated_scope_queries_reuse_manifest_and_invalidate_on_change() -> Non
             assert walk_count == 3
             assert captured[3]["doc_path"] == [str(first_file), str(second_file)]
     finally:
-        server.importlib.import_module = original_import
-        server.os.walk = original_walk
-        server._validated_scope_cache.clear()
+        query_service.import_module = original_import
+        os.walk = original_walk
+        document_scope._validated_scope_cache.clear()

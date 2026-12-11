@@ -8,60 +8,30 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import contextlib
-import hashlib
 from dataclasses import dataclass
-from fnmatch import fnmatch
-from functools import lru_cache, partial
-import importlib
-import importlib.util
+from functools import partial
 import json
 import os
-import shutil
-import subprocess
 import sys
 from pathlib import Path
-from collections.abc import Callable, Generator, Mapping
-from typing import Any, ContextManager, Literal, Protocol, TypeVar, TypedDict, cast
+from collections.abc import Callable, Generator
+from typing import Any, Literal, TypedDict, cast
 from filelock import Timeout
 
 
-os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-os.environ.setdefault("TQDM_DISABLE", "1")
-
 repo_root = Path(__file__).resolve().parent.parent
-workspace_root = Path(
-    os.environ.get("RAG_MCP_WORKSPACE_ROOT") or os.getcwd()
-).expanduser().resolve()
 sys.path.insert(0, str(repo_root))
 
-from rag.settings import embedding_config, retrieval_config  # noqa: E402
+from rag import tracing  # noqa: E402
+from rag.engine_runtime import SERVER_SOURCE_SHA256  # noqa: E402
+from rag.settings import embedding_config  # noqa: E402
 from rag import settings as user_settings  # noqa: E402
 from rag.answer_contract import decode_public_answer  # noqa: E402
-from rag.formats import INDEXABLE_EXTENSIONS  # noqa: E402
-from rag.index_lifecycle import workspace_scope  # noqa: E402
 from rag.mcp_stdio import RequestQueue, protocol_writer  # noqa: E402
 from rag.workspaces import WorkspaceStore  # noqa: E402
 
-_F = TypeVar('_F', bound=Callable[..., Any])
-
-
-class _Tracing(Protocol):
-    def traced(self, operation: str) -> Callable[[_F], _F]: ...
-    def annotate(self, **attributes: Any) -> None: ...
-    def content(self, name: str, value: Any) -> None: ...
-    def passages(self, name: str, documents: Any) -> None: ...
-    def span(self, operation: str) -> ContextManager[None]: ...
-    def checkpoint(self) -> None: ...
-    def fail_current(self) -> None: ...
-    def health(self) -> dict[str, Any]: ...
-
-
-tracing = cast(_Tracing, importlib.import_module('rag.tracing'))
-
 _SERVER_NAME = "rag-mcp"
-_SERVER_VERSION = "0.3.1"
-_SERVER_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_SERVER_VERSION = "0.3.2"
 _use_content_length_framing = False
 _initialized = False
 _wire_write: Callable[[dict[str, Any], bool], None] | None = None
@@ -73,15 +43,6 @@ _VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
 _CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities"
 _SERVER_INFO = {"name": _SERVER_NAME, "version": _SERVER_VERSION}
 _CACHE_HINTS = {"cacheScope": "public", "ttlMs": 3600000}
-_INDEXABLE_EXTENSIONS = set(INDEXABLE_EXTENSIONS)
-_UNSAFE_PATH_COMPONENTS = {"node_modules", ".git", ".venv", "venv", "dist", "build", "target", "__pycache__", "rag_db_v2"}
-_INDEX_EXCLUDED_PATH_COMPONENTS = {".ipynb_checkpoints", "migrations", "rag_db_v2"}
-_INDEX_EXCLUDED_FILE_PATTERNS = ("test_*.py", "*_test.py", "*__pycache__*", "*.pyc")
-_DEFAULT_MAX_INDEXED_FILES = 5_000
-_DEFAULT_INDEX_MAX_DEPTH = 12
-_DEFAULT_MAX_DEPTH = 20
-_DEFAULT_MAX_TOKENS = 2_000_000
-_PDF_TOKENS_PER_PAGE = 1_000
 
 
 class _EvaluationQuestion(TypedDict):
@@ -284,30 +245,6 @@ def _tool_response(name: str, arguments: dict[str, Any], output: str) -> _ToolRe
             is_error = bool(parsed.get('error') or parsed.get('conversation_error'))
     return {'content': [{'type': 'text', 'text': public_output}], 'isError': is_error}
 
-
-@dataclass(frozen=True)
-class _ScopeManifest:
-    files: tuple[str, ...]
-    watched_paths: tuple[tuple[str, int, int, bool], ...]
-    ignored: tuple[tuple[str, frozenset[str]], ...]
-
-    def is_current(self) -> bool:
-        for path, mtime_ns, size, is_file in self.watched_paths:
-            try:
-                stat = Path(path).stat()
-            except OSError:
-                return False
-            if stat.st_mtime_ns != mtime_ns:
-                return False
-            if is_file and stat.st_size != size:
-                return False
-        global_ignore = _global_git_exclude(self.ignored[0][0]) if self.ignored else ''
-        if any(_git_ignored_set(directory, global_ignore) != names for directory, names in self.ignored):
-            return False
-        return True
-
-
-_validated_scope_cache: dict[tuple[Any, ...], _ScopeManifest] = {}
 
 _TOOL = {
     "name": "query_knowledge_base",
@@ -655,7 +592,7 @@ def _settings_report() -> dict[str, Any]:
     embedding = embedding_config()
     return {
         "revision": user_settings.config_revision(),
-        "runtime": {"pid": os.getpid(), "server_source_sha256_at_startup": _SERVER_SOURCE_SHA256},
+        "runtime": {"pid": os.getpid(), "server_source_sha256_at_startup": SERVER_SOURCE_SHA256},
         "settings": user_settings.describe_settings(),
         "embedding": {"provider": embedding["embed_provider"], "model": embedding["embed_model"]},
         "retrieval": user_settings.retrieval_config(),
@@ -783,506 +720,9 @@ def _error(request_id: Any, code: int, message: str, data: dict[str, Any] | None
     )
 
 
-def _normalize_path(path: str) -> str:
-    candidate = Path(path).expanduser()
-    if not candidate.is_absolute():
-        candidate = workspace_root / candidate
-    is_link = any(part.is_symlink() for part in (candidate, *candidate.parents))
-    candidate = candidate.resolve()
-    configured = os.environ.get('RAG_MCP_ALLOWED_ROOTS', '')
-    if configured:
-        roots = [Path(root).expanduser().resolve() for root in configured.split(os.pathsep) if root.strip()]
-        if not roots or not any(candidate.is_relative_to(root) for root in roots):
-            raise ValueError('Path is outside the configured allowed roots.')
-    if is_link:
-        raise ValueError('Symbolic links are not allowed as a document scope.')
-    return str(candidate)
-
-
-def _estimated_tokens(path: Path, size: int) -> int:
-    """Estimate a file's text, counting a PDF by pages because its bytes are mostly images and fonts."""
-    if path.suffix.lower() == '.pdf':
-        try:
-            import pymupdf
-            with pymupdf.open(path) as document:
-                return len(document) * _PDF_TOKENS_PER_PAGE
-        except (ImportError, OSError, RuntimeError, ValueError):
-            return size // 4 + 1  # An unreadable PDF keeps the cautious byte estimate.
-    return size // 4 + 1
-
-
-def _configured_limit(name: str, default: int) -> int:
-    """Read a positive RAG scan limit, falling back to its safe default."""
-    try:
-        value = int(os.environ.get(name, default))
-    except ValueError:
-        return default
-    return value if value > 0 else default
-
-
-def _matches_excluded_file(path: Path) -> bool:
-    return any(
-        fnmatch(str(path), pattern) or fnmatch(path.name, pattern)
-        for pattern in _INDEX_EXCLUDED_FILE_PATTERNS
-    )
-
-
-def _global_git_exclude(directory: str) -> str:
-    """Resolve Git's configured global exclude once per scope check."""
-    try:
-        result = subprocess.run(
-            ['git', '-C', directory, 'config', '--path', '--get', 'core.excludesFile'],
-            capture_output=True, check=False, text=True, timeout=30,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            path = Path(result.stdout.strip()).expanduser()
-            return str(path if path.is_absolute() else Path(directory) / path)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return str(Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'git' / 'ignore')
-
-
-class _NotGitRepository(Exception):
-    pass
-
-
-def _is_git_repository_marker(marker: Path) -> bool:
-    if marker.is_dir():
-        return (marker / 'HEAD').is_file()
-    try:
-        return marker.is_file() and marker.read_text(encoding='utf-8').startswith('gitdir:')
-    except (OSError, UnicodeError):
-        return False
-
-
-def _git_ignored_set(directory: str, global_ignore: str = '') -> frozenset[str]:
-    if shutil.which('git') is None:
-        path = Path(directory)
-        for parent in (path, *path.parents):
-            if _is_git_repository_marker(parent / '.git'):
-                raise ValueError('Cannot check ignore rules; install git so .gitignore rules are honoured.')
-        return frozenset()
-    path = Path(directory)
-    signatures: list[tuple[str, int, int]] = []
-    if global_ignore:
-        try:
-            stat = Path(global_ignore).stat()
-            signatures.append((global_ignore, stat.st_mtime_ns, stat.st_size))
-        except OSError:
-            signatures.append((global_ignore, 0, 0))
-    for parent in (path, *path.parents):
-        candidates = [parent / '.gitignore']
-        git_dir = parent / '.git'
-        if git_dir.is_file():
-            try:
-                line = git_dir.read_text(encoding='utf-8').strip()
-                if line.startswith('gitdir:'):
-                    git_dir = (parent / line[7:].strip()).resolve()
-            except OSError:
-                pass
-        candidates.append(git_dir / 'index')
-        common_dir = git_dir / 'commondir'
-        try:
-            git_dir = (git_dir / common_dir.read_text(encoding='utf-8').strip()).resolve()
-        except OSError:
-            pass
-        candidates.append(git_dir / 'info' / 'exclude')
-        for candidate in candidates:
-            try:
-                stat = candidate.stat()
-                signatures.append((str(candidate), stat.st_mtime_ns, stat.st_size))
-            except OSError:
-                signatures.append((str(candidate), 0, 0))
-    try:
-        listing_mtime = path.stat().st_mtime_ns
-    except OSError:
-        listing_mtime = 0
-    try:
-        return _cached_git_ignored_set(directory, listing_mtime, tuple(signatures))
-    except _NotGitRepository:
-        return frozenset()
-
-
-@lru_cache(maxsize=4096)
-def _cached_git_ignored_set(directory: str, listing_mtime: int,
-                            signatures: tuple[tuple[str, int, int], ...]) -> frozenset[str]:
-    """Names git ignores in one directory, empty outside a work tree."""
-    try:
-        listing = os.listdir(directory)
-    except OSError as error:
-        raise ValueError('Cannot check Git ignore rules.') from error
-    if not listing:
-        return frozenset()
-    try:
-        completed = subprocess.run(
-            ["git", "-C", directory, "check-ignore", "--stdin", "-z"],
-            input="\0".join(listing),
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-    except FileNotFoundError:
-        raise ValueError('Cannot check ignore rules; install git so .gitignore rules are honoured.') from None
-    except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError('Cannot check Git ignore rules.') from error
-    # 0 = something ignored, 1 = nothing ignored.
-    if completed.returncode not in (0, 1):
-        if 'not a git repository' in completed.stderr.lower():
-            raise _NotGitRepository()
-        raise ValueError('Cannot check Git ignore rules.')
-    return frozenset(name for name in completed.stdout.split("\0") if name)
-
-
-def _is_git_ignored(candidate: Path, global_ignore: str = '') -> bool:
-    """Whether git ignores this file, so ignored data cannot consume the budget."""
-    return candidate.name in _git_ignored_set(str(candidate.parent), global_ignore)
-
-
-def _allowed_extensions(extensions: list[str] | None) -> frozenset[str]:
-    if extensions is None:
-        return frozenset(_INDEXABLE_EXTENSIONS)
-    if not isinstance(cast(object, extensions), list) or not extensions:
-        raise ValueError("extensions must be a non-empty list when supplied")
-    allowed: set[str] = set()
-    for value in extensions:
-        if not isinstance(cast(object, value), str) or not value.strip():
-            raise ValueError("each extension must be a non-empty string")
-        extension = value.strip().lower()
-        if not extension.startswith("."):
-            extension = f".{extension}"
-        if extension not in _INDEXABLE_EXTENSIONS:
-            raise ValueError(f"Unsupported document extension: {extension}")
-        allowed.add(extension)
-    return frozenset(allowed)
-
-
-@tracing.traced('scope.discovery')
-def _validate_rag_scope(path: Path, extensions: list[str] | None = None, *, workspace_store: bool = False) -> _ScopeManifest | None:
-    """Validate a scope and retain its safe file manifest for reuse."""
-    allowed_extensions = _allowed_extensions(extensions)
-    if not path.exists():
-        raise ValueError(f"Path does not exist: {path}")
-    if not workspace_store and path.is_dir() and any(part in _UNSAFE_PATH_COMPONENTS for part in path.parts):
-        raise ValueError(
-            "RAG will not scan dependency or build folders such as node_modules. "
-            "Choose the project source folder instead."
-        )
-    try:
-        components = path.relative_to(workspace_root).parts
-    except ValueError:
-        components = path.parts[1:]
-    if not workspace_store and any(part.startswith('.') for part in components):
-        raise ValueError('The selected path is excluded from indexing.')
-    global_ignore = '' if workspace_store else _global_git_exclude(str(path.parent if path.is_file() else path))
-    if not workspace_store and shutil.which('git') is None:
-        _git_ignored_set(str(path.parent if path.is_file() else path))
-    if path.is_file():
-        extension = path.suffix.lower()
-        if extension not in _INDEXABLE_EXTENSIONS:
-            raise ValueError(f"Unsupported document extension: {extension or '(none)'}")
-        if extension not in allowed_extensions:
-            raise ValueError(f"The selected file does not match the requested extensions: {extension}")
-        try:
-            components = path.relative_to(workspace_root).parts
-        except ValueError:
-            components = path.parts[1:]
-        if (path.is_symlink() or any(part.startswith('.') for part in components)
-                or _is_git_ignored(path, global_ignore)):
-            raise ValueError('The selected file is excluded from indexing.')
-        max_tokens = _configured_limit('RAG_MCP_MAX_TOKENS', _DEFAULT_MAX_TOKENS)
-        if _estimated_tokens(path, path.stat().st_size) > max_tokens:
-            raise ValueError(f'RAG scan exceeds the configured {max_tokens:,}-token limit.')
-        return None
-
-    max_depth = _configured_limit("RAG_MCP_MAX_DEPTH", _DEFAULT_MAX_DEPTH)
-    max_tokens = _configured_limit("RAG_MCP_MAX_TOKENS", _DEFAULT_MAX_TOKENS)
-    max_files = _configured_limit("RAG_MCP_MAX_FILES", _DEFAULT_MAX_INDEXED_FILES)
-    index_max_depth = _configured_limit("RAG_MCP_INDEX_MAX_DEPTH", _DEFAULT_INDEX_MAX_DEPTH)
-    cache_key = (str(path), tuple(sorted(allowed_extensions)), max_depth, max_tokens, max_files, index_max_depth, workspace_store)
-    cached = _validated_scope_cache.get(cache_key)
-    if cached is not None and cached.is_current():
-        return cached
-
-    estimated_tokens = 0
-    indexed_files: list[str] = []
-    noise_files: list[tuple[str, int]] = []
-    has_non_noise = False
-    watched_paths: dict[str, tuple[int, int, bool]] = {}
-    def fail_scan(error: OSError) -> None:
-        raise error
-
-    for current, dirs, files in os.walk(path, onerror=fail_scan):
-        current_path = Path(current)
-        current_stat = current_path.stat()
-        watched_paths[str(current_path)] = (current_stat.st_mtime_ns, 0, False)
-        depth = len(current_path.relative_to(path).parts)
-        # Sorted names give the same file order on every scan and filesystem.
-        dirs[:] = [
-            directory
-            for directory in sorted(dirs)
-            if directory not in _UNSAFE_PATH_COMPONENTS and not directory.startswith(".")
-            and not (current_path / directory).is_symlink()
-        ]
-        if depth >= max_depth and dirs:
-            raise ValueError(
-                f"RAG scan exceeds the configured {max_depth}-folder depth limit. "
-                "Choose a narrower folder or raise RAG_MCP_MAX_DEPTH deliberately."
-            )
-        for name in sorted(files):
-            candidate = current_path / name
-            if candidate.is_symlink():
-                continue
-            if candidate.suffix.lower() not in _INDEXABLE_EXTENSIONS:
-                continue
-            candidate_stat = candidate.stat()
-            watched_paths[str(candidate)] = (
-                candidate_stat.st_mtime_ns,
-                candidate_stat.st_size,
-                True,
-            )
-            # Every filter below decides a file will never be indexed, so applying
-            # them before the budget keeps ignored data out of the token count.
-            # Counting first made a repository with a large ignored data directory
-            # unscannable even though its tracked sources fit comfortably.
-            if depth > index_max_depth:
-                continue
-            relative_parts = candidate.relative_to(path).parts
-            if (
-                name.startswith(".")
-                or any(part in _INDEX_EXCLUDED_PATH_COMPONENTS for part in relative_parts[:-1])
-            ):
-                continue
-            if not workspace_store and _is_git_ignored(candidate, global_ignore):
-                continue
-            if _matches_excluded_file(Path(name) if workspace_store else candidate):
-                if candidate.suffix.lower() in allowed_extensions:
-                    noise_files.append((str(candidate), candidate_stat.st_size))
-                continue
-            has_non_noise = True
-            if candidate.suffix.lower() not in allowed_extensions:
-                continue
-            estimated_tokens += _estimated_tokens(candidate, candidate_stat.st_size)
-            if estimated_tokens > max_tokens:
-                raise ValueError(
-                    f"RAG scan exceeds the configured {max_tokens:,}-token limit. "
-                    "Retry with doc_path set to the canonical file or a smaller folder. "
-                    "Raise RAG_MCP_MAX_TOKENS only when the broader corpus is deliberate."
-                )
-            if len(indexed_files) >= max_files:
-                raise ValueError(
-                    f"Folder exceeds the {max_files}-document limit; select a smaller folder."
-                )
-            indexed_files.append(str(candidate))
-
-    if not has_non_noise:
-        for candidate, size in noise_files:
-            estimated_tokens += size // 4 + 1
-            if estimated_tokens > max_tokens:
-                raise ValueError(f'RAG scan exceeds the configured {max_tokens:,}-token limit.')
-            if len(indexed_files) >= max_files:
-                raise ValueError(f'Folder exceeds the {max_files}-document limit; select a smaller folder.')
-            indexed_files.append(candidate)
-
-    manifest = _ScopeManifest(
-        files=tuple(indexed_files),
-        watched_paths=tuple(
-            (path_string, mtime_ns, size, is_file)
-            for path_string, (mtime_ns, size, is_file) in watched_paths.items()
-        ),
-        ignored=tuple((name, _git_ignored_set(name, global_ignore)) for name, (_, _, is_file) in watched_paths.items() if not is_file and not workspace_store),
-    )
-    _validated_scope_cache[cache_key] = manifest
-    return manifest
-
-
-NO_ANSWER_KEY_NOTE = (
-    'Best matching passages (candidate relevance is unverified). For written answers, sign in to Codex '
-    'with `codex login` or add an OpenRouter key with `rag key set`:'
-)
-
-
-def _passages_without_answer(passages: list[Mapping[str, Any]]) -> str:
-    """Without an answer key, the evidence itself is the result: an agent reads it, a person skims it."""
-    from rag.passage_answers import citation_location, citation_name
-
-    blocks: list[str] = []
-    for rank, passage in enumerate(passages, 1):
-        name = citation_name(passage) or '?'
-        location = citation_location(passage, name)
-        text = str(passage.get('original_content') or passage.get('content') or '').strip()
-        blocks.append(f"[{rank}] {name}{f' ({location})' if location else ''}\n{text}")
-    return NO_ANSWER_KEY_NOTE + '\n\n' + '\n\n'.join(blocks)
-
-
-def _query_failure(stage: str, exc: Exception, advice: str) -> str:
-    # Exception messages and provider payloads must never enter logs or traces.
-    known = (ValueError, TypeError, RuntimeError, OSError, ImportError, TimeoutError, UnicodeDecodeError)
-    error_class = type(exc).__name__ if type(exc) in known else 'OtherError'
-    tracing.annotate(failure_stage=stage, failure_class=error_class)
-    tracing.fail_current()
-    return json.dumps({'error': f'RAG {stage} failed ({error_class}). {advice} Use rag runs, then rag runs RUN_ID, to inspect local diagnostics.'})
-
-
-def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by rag.execution
-    query: str,
-    doc_path: str = "",
-    extensions: list[str] | None = None,
-    workspace_id: str = "",
-    *, selected_files: list[str] | None = None, all_sources: bool = False,
-    cite_sources: bool = False, name_sources: bool = False, retrieval_only: bool = False,
-    answer_model: str | None = None, workspace_store: bool = False, source_names: Mapping[str, str] | None = None,
-) -> str:
-    """Load and run RAG only after an explicit tool call."""
-    tracing.annotate(server_source_sha256_at_startup=_SERVER_SOURCE_SHA256)
-    tracing.content('query', query)
-    query = query.strip() if isinstance(cast(object, query), str) else ""
-    if not query:
-        return json.dumps({"error": "query must be a non-empty string"})
-
-    has_path = isinstance(cast(object, doc_path), str) and bool(doc_path.strip())
-    has_workspace = isinstance(cast(object, workspace_id), str) and bool(workspace_id.strip())
-    if has_path == has_workspace:
-        return json.dumps({"error": "provide exactly one of doc_path or workspace_id; doc_path must name an explicit supported file or scoped folder"})
-    normalized_doc_path = ''
-    if has_workspace:
-        try:
-            normalized_doc_path = str(WorkspaceStore().resolve(workspace_id.strip()).resolve())
-            tracing.annotate(workspace_id=workspace_id.strip())
-        except (ValueError, OSError):
-            return json.dumps({"error": "workspace_id does not name an available local workspace"})
-    try:
-        if not has_workspace and not workspace_store:
-            normalized_doc_path = _normalize_path(doc_path)
-        elif workspace_store:
-            normalized_doc_path = doc_path
-        if has_workspace or workspace_store:
-            scope = _validate_rag_scope(Path(normalized_doc_path), None, workspace_store=True)
-        else:
-            scope = _validate_rag_scope(Path(normalized_doc_path), extensions)
-    except ValueError as error:
-        # Scope validation owns these actionable messages; provider errors remain sanitized.
-        return json.dumps({'error': str(error)})
-    try:
-        fetch_doc_path: str | list[str] = normalized_doc_path
-        fetch_scope: str | None = None
-        notice = ''
-        if scope is not None:
-            if not scope.files:
-                requested = ", ".join(sorted(_allowed_extensions(extensions)))
-                raise ValueError(f"No matching documents ({requested}) found in {normalized_doc_path}")
-            fetch_doc_path = list(scope.files)
-            # Name the folder so its index survives files being added or removed.
-            fetch_scope = normalized_doc_path
-        if selected_files is not None:
-            validated = set(scope.files) if scope is not None else {normalized_doc_path}
-            allowed = _allowed_extensions(extensions)
-            fetch_doc_path = [path for path in selected_files if path in validated
-                              and (extensions is None or Path((source_names or {}).get(path, '')).suffix.lower() in allowed)]
-            if not fetch_doc_path:
-                raise ValueError('No selected workspace sources match the requested extensions.')
-            # An index scope must not reuse a full-corpus manifest for a subset.
-            fetch_scope = workspace_scope(normalized_doc_path, fetch_doc_path,
-                                          complete=all_sources and len(fetch_doc_path) == len(selected_files))
-        if not workspace_store and not has_workspace:
-            from rag.parsing import OFFICE_EXTENSIONS
-            if importlib.util.find_spec('unstructured') is None:
-                paths = fetch_doc_path if isinstance(fetch_doc_path, list) else [fetch_doc_path]
-                skipped = [path for path in paths if Path(path).suffix.lower() in OFFICE_EXTENSIONS]
-                if skipped:
-                    notice = f"Skipped {', '.join(skipped)}: install ragmcp-cli[office] to parse these files."
-                    if scope is None:
-                        return json.dumps({'error': notice.replace('Skipped ', 'Cannot parse ', 1)})
-                    fetch_doc_path = [path for path in paths if path not in skipped]
-                    if not fetch_doc_path:
-                        return json.dumps({'error': notice})
-        # rag.core/fetch/qdrant_backend log via plain print() to stdout. On a stdio
-        # MCP transport, stdout carries only JSON-RPC frames, so redirect that noise
-        # to stderr for the duration of the call instead of touching every print().
-        with contextlib.redirect_stdout(sys.stderr):
-            module = importlib.import_module("rag.fetch")
-            fetch = getattr(module, "fetchExternalKnowledge", None)
-            if not callable(fetch):
-                return json.dumps({"error": "rag.fetch has no fetchExternalKnowledge function"})
-            try:
-                from rag.query_decomposition import balanced_passages, decompose_query
-
-                facets = decompose_query(query)
-                tracing.annotate(facet_count=len(facets))
-                if len(facets) == 1:
-                    value = fetch(query=facets[0], doc_path=fetch_doc_path, scope=fetch_scope)
-                else:
-                    groups: list[list[Mapping[str, Any]]] = []
-                    for facet in facets:
-                        facet_value = fetch(
-                            query=facet,
-                            doc_path=fetch_doc_path,
-                            scope=fetch_scope,
-                        )
-                        if isinstance(facet_value, list):
-                            groups.append(cast(list[Mapping[str, Any]], facet_value))
-                    with tracing.span('selection.balance'):
-                        value = balanced_passages(groups, limit=max(1, int(retrieval_config()['top_k'])))
-                        tracing.passages('selected', value)
-            except Exception as exc:
-                return _query_failure('retrieval', exc, 'Check the document scope, index and embedding settings.')
-        tracing.checkpoint()
-        # Older retrieval adapters returned this marker instead of an empty passage list.
-        if isinstance(value, str) and value == 'No relevant information found.':
-            value = []
-        if isinstance(value, str):
-            answer = value
-        else:
-            from rag.openrouter_pipeline import synthesize_answer
-            from rag.passage_answers import ABSTENTION, PassageAnswerError, name_cited_sources
-
-            if value and not retrieval_only:
-                answer_context = retrieval_config()
-                radius = int(answer_context['context_radius'])
-                whole = int(answer_context['whole_document_chars'])
-                if radius or whole:
-                    value = module.expand_answer_context(value, fetch_doc_path, fetch_scope, radius, whole)
-            tracing.passages('synthesis_evidence', value)
-            if retrieval_only:
-                return json.dumps({'result': 'Retrieval completed.'})
-            if not value:
-                tracing.annotate(skipped_reason='no_passages')
-                return json.dumps({'result': ABSTENTION + (f'\n\n{notice}' if notice else '')})
-            if source_names:
-                named_passages: list[Mapping[str, Any]] = []
-                for passage in cast(list[Mapping[str, Any]], value):
-                    path = str(passage.get('file_path') or passage.get('source'))
-                    named_passages.append({**passage, **({'name': source_names[path]} if path in source_names else {})})
-                value = named_passages
-            from rag.settings import answer_provider
-
-            provider = answer_provider()
-            if provider == 'none':
-                tracing.annotate(skipped_reason='no_answer_key')
-                return json.dumps({'result': _passages_without_answer(cast(list[Mapping[str, Any]], value))
-                                   + (f'\n\n{notice}' if notice else '')})
-            try:
-                answer = synthesize_answer(
-                    query,
-                    cast(list[Mapping[str, Any]], value),
-                    {**embedding_config(), **retrieval_config(), 'answer_provider': provider, 'cite_sources': cite_sources,
-                     **({'answer_model': answer_model} if answer_model is not None else {})},
-                )
-                if name_sources:
-                    answer = name_cited_sources(answer, cast(list[Mapping[str, Any]], value))
-            except PassageAnswerError:
-                return json.dumps({'error': 'RAG answer synthesis returned an invalid or unsupported quote.'})
-            except Exception as exc:
-                return _query_failure('answer synthesis', exc, 'Check the configured OpenRouter model and availability.')
-        if not isinstance(cast(object, answer), str) or not answer.strip():
-            raise RuntimeError("Answer synthesis returned invalid output.")
-        return json.dumps({"result": answer.strip() + (f'\n\n{notice}' if notice else '')})
-    except Exception as exc:
-        return _query_failure('query', exc, 'Check the document scope and engine settings.')
-
-
 def query_knowledge_base(query: str, doc_path: str = "", extensions: list[str] | None = None, workspace_id: str = "",
                          *, cancelled: Event | None = None) -> str:
-    """Public MCP/CLI adapter: execution details stay behind the paired gateway."""
+    """Return a public answer from the shared execution service."""
     from rag.execution import execute_run, public_response
     result = execute_run(query, doc_path, extensions, workspace_id, client="mcp", cancelled=cancelled)
     return public_response(result)
@@ -1404,7 +844,7 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any], cancelled: Event 
             with _quiet_private_output():
                 from rag.workspace_import import import_workspace_sources
                 value = import_workspace_sources(
-                    WorkspaceStore(), source_args['workspace_id'], _normalize_path(source_args['path']), source_args.get('extensions'),
+                    WorkspaceStore(), source_args['workspace_id'], source_args['path'], source_args.get('extensions'),
                     expected_revision=source_args['revision'])
             output = json.dumps(value, ensure_ascii=False)
         elif name == _WORKSPACE_CHUNKS_GET_TOOL['name']:

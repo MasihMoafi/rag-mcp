@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import server
+from rag import scope as document_scope
 from rag import core, fetch, openrouter_pipeline
 
 
@@ -76,11 +77,11 @@ def workspace(tmp_path, monkeypatch):
         assert len(evidence) == 1
         return evidence[0]
 
-    server._validated_scope_cache.clear()
+    document_scope._validated_scope_cache.clear()
     fetch.reset_pipelines()
     yield SimpleNamespace(folder=folder, embedder=embedder, index=tmp_path / 'index', search=search)
     fetch.reset_pipelines()
-    server._validated_scope_cache.clear()
+    document_scope._validated_scope_cache.clear()
 
 
 def published_documents(index_root):

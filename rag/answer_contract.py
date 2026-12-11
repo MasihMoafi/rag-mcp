@@ -16,6 +16,11 @@ def decode_public_answer(response: object) -> tuple[str, bool]:
         payload = json.loads(response)
     except (TypeError, ValueError):
         return INVALID_PUBLIC_ANSWER, True
+    return decode_answer_payload(payload)
+
+
+def decode_answer_payload(payload: object) -> tuple[str, bool]:
+    """Read an answer or error from the structured query result."""
     if not isinstance(payload, dict):
         return INVALID_PUBLIC_ANSWER, True
     if set(payload) in ({"result"}, {"result", "reason"}) and isinstance(payload["result"], str) \

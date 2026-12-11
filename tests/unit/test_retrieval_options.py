@@ -37,3 +37,20 @@ def test_options_change_the_index_stamp_only_when_on():
     assert "options" not in plain
     assert build_source_stamp(dict(config, keyword_stemming=True), {}, {})["options"] == {
         "keyword_stemming": True}
+
+
+def test_prose_keyword_search_ignores_stopword_only_hits_in_the_symbol_field(tmp_path):
+    backend = LanceDBBackend("terms", None, persist_path=str(tmp_path), keyword_stemming=True)
+    backend.add_documents_batch([
+        {"id": "code", "content": "PendingJobQueue holds tasks in memory."},
+        {"id": "hours", "content": "Museum hours are posted every Friday."},
+    ])
+
+    def ids(query):
+        return {doc["id"] for doc in backend.search_fts(query)}
+
+    assert ids("meteor showers in December") == set()
+    assert ids("museum hours in July") == {"hours"}
+    assert ids("job queue") == {"code"}  # Split CamelCase identifiers still match.
+    assert ids("in") == {"code"}  # An explicitly searched function word survives.
+    assert ids('"museum hours"') == {"hours"}

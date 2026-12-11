@@ -453,6 +453,13 @@ to reject stale changes. See [run inspection and privacy](docs/observability.md)
 Retrieval returns ranked candidates, not a judgment that they answer the
 question. Structured results mark nonempty candidates with
 `relevance_status: "unverified"`, or `"no_candidates"` when none were found.
+
+For the default local encoder (`BAAI/bge-small-en-v1.5` via FastEmbed),
+cosine vector matches below 0.58 are excluded before rank fusion. This
+model-specific floor is checked with [calibration and held-out search cases](evals/experiments/bge-relevance/).
+It is not a probability of relevance: independently matching keyword passages
+remain eligible, and other encoders and distance metrics are not filtered by
+this cutoff.
 Scores from different retrieval and reranking models are not comparable;
 there is no universal relevance cutoff. Inspect the passages before using
 them as evidence. Empty answer queries return the standard refusal and an
@@ -773,6 +780,10 @@ checkout. Installing `ragmcp-cli` provides the `rag` command; there is no separa
 rag-mcp/
 ├── rag/                                # Retrieval engine and adapters
 │   ├── core.py                         # RAGPipeline composition and search
+│   ├── query.py                        # Shared retrieval and answer orchestration
+│   ├── scope.py                        # Explicit document scope validation
+│   ├── execution.py                    # Client-independent runs, evidence and cancellation
+│   ├── relevance.py                    # Model-specific dense admission policy
 │   ├── answer_contract.py              # Fail-closed public answer envelope
 │   ├── fetch.py                        # Scoped pipeline cache and query entry points
 │   ├── discovery.py                    # Path resolution and bounded file discovery
@@ -801,11 +812,11 @@ rag-mcp/
 │   ├── run_diagnostic.py               # One-off retrieval diagnostics
 │   └── check_release.py                # Release checks
 │
-├── server.py                           # FastMCP server entry point exposing tools to coding agents
+├── server.py                           # Stdio JSON-RPC MCP entry point
 └── pyproject.toml                      # Project metadata, dependencies (LanceDB, PyTorch, PyMuPDF)
 ```
 
-The `FastMCP` label in the original listing is outdated: [`server.py`](server.py) delegates to [`rag/server.py`](rag/server.py), which implements stdio JSON-RPC directly.
+[`server.py`](server.py) delegates to [`rag/server.py`](rag/server.py), which owns the stdio JSON-RPC adapter. CLI, MCP and Studio share [`rag/execution.py`](rag/execution.py) and [`rag/query.py`](rag/query.py).
 
 ## Where it's going
 

@@ -1,9 +1,12 @@
 """MCP setting delegation preserves order, validation and cache invalidation."""
 
+import hashlib
 from unittest.mock import Mock
 
 import pytest
 import server
+from rag import query as query_service
+from rag import scope as document_scope
 from rag import cli, fetch
 from rag.workspaces import WorkspaceStore
 
@@ -18,10 +21,10 @@ def test_settings_report_uses_captured_server_identity(monkeypatch):
     from rag import detect
 
     assert (
-        server._SERVER_SOURCE_SHA256
-        == server.hashlib.sha256(server.Path(server.__file__).read_bytes()).hexdigest()
+        server.SERVER_SOURCE_SHA256
+        == hashlib.sha256(server.Path(server.__file__).read_bytes()).hexdigest()
     )
-    monkeypatch.setattr(server, "_SERVER_SOURCE_SHA256", "startup-fingerprint")
+    monkeypatch.setattr(server, "SERVER_SOURCE_SHA256", "startup-fingerprint")
     monkeypatch.setattr(
         server.Path,
         "read_bytes",
@@ -48,7 +51,7 @@ def test_mcp_retrieval_error_does_not_echo_provider_payload(monkeypatch, tmp_pat
         "provider body contains sk-private-example and private document text"
     )
     monkeypatch.setattr(
-        server, "_validate_rag_scope", lambda path, extensions=None: None
+        document_scope, "validate_scope", lambda path, extensions=None: None
     )
     monkeypatch.setattr(fetch, "fetchExternalKnowledge", Mock(side_effect=failure))
     output = json.loads(server.query_knowledge_base("question", str(tmp_path)))
@@ -160,16 +163,16 @@ def test_mcp_workspace_id_resolves_the_shared_engine_workspace(monkeypatch, tmp_
     )
     monkeypatch.setenv("RAG_MCP_WORKSPACE_DIR", str(root))
     paths = []
-    validate = server._validate_rag_scope
+    validate = document_scope.validate_scope
 
     def record(path, extensions=None, **kwargs):
         # Record the scope and run the real check: workspace queries use its validated file list.
         paths.append(path)
         return validate(path, extensions, **kwargs)
 
-    monkeypatch.setattr(server, "_validate_rag_scope", record)
+    monkeypatch.setattr(document_scope, "validate_scope", record)
     monkeypatch.setattr(
-        server.importlib,
+        query_service,
         "import_module",
         lambda _name: types.SimpleNamespace(
             fetchExternalKnowledge=lambda **_kwargs: "Shared answer"
@@ -217,7 +220,7 @@ def test_multi_part_question_retrieves_facets_but_synthesizes_once(
         return "Combined answer."
 
     monkeypatch.setattr(
-        server.importlib,
+        query_service,
         "import_module",
         lambda _name: types.SimpleNamespace(
             fetchExternalKnowledge=fetch,
@@ -270,7 +273,7 @@ def test_dependent_question_searches_original_and_contextual_facets(monkeypatch,
         captured["passages"] = passages
         return "Answer."
 
-    monkeypatch.setattr(server.importlib, "import_module", lambda _: types.SimpleNamespace(
+    monkeypatch.setattr(query_service, "import_module", lambda _: types.SimpleNamespace(
         fetchExternalKnowledge=fetch, expand_answer_context=lambda passages, *_args: passages))
     monkeypatch.setattr(openrouter_pipeline, "synthesize_answer", synthesize)
     query = "Which service owns the key, and how is it rotated?"

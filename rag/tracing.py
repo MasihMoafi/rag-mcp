@@ -1,4 +1,5 @@
 """Bounded, local request traces. Content is opt-in; failures never replace answers."""
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -14,8 +15,11 @@ import sys
 from threading import Lock
 import time
 import uuid
+from typing import Any, TypeVar, cast
 
 from filelock import FileLock
+
+_F = TypeVar('_F', bound=Callable[..., Any])
 
 _trace = ContextVar('rag_trace', default=None)
 _parent = ContextVar('rag_span', default=None)
@@ -42,7 +46,7 @@ def execution_context(observer, cancelled=None):
         _cancellation.reset(cancellation_token)
 
 
-def checkpoint():
+def checkpoint() -> None:
     cancelled = _cancellation.get()
     if cancelled is not None and cancelled.is_set():
         raise RunCancelled()
@@ -53,7 +57,7 @@ def current_id():
     return trace['trace_id'] if trace else None
 
 
-def fail_current():
+def fail_current() -> None:
     current = _parent.get()
     if current is not None:
         current['status'] = 'error'
@@ -68,13 +72,13 @@ def _directory():
     ) / 'ragmcp/traces'
 
 
-def health():
+def health() -> dict[str, Any]:
     with _health_lock:
         return {'enabled': _directory() is not None, 'dropped_traces': _dropped,
                 'counter_scope': 'process', 'content_capture': os.environ.get('RAG_MCP_TRACE_CONTENT') == '1'}
 
 
-def annotate(**attributes):
+def annotate(**attributes: Any) -> None:
     current = _parent.get()
     if current is not None:
         current['attributes'].update(attributes)
@@ -82,7 +86,7 @@ def annotate(**attributes):
             current['status'] = 'skipped'
 
 
-def content(name, value):
+def content(name: str, value: Any) -> None:
     trace = _trace.get()
     if trace is not None and trace['capture_content']:
         annotate(**{name: value})
@@ -95,7 +99,7 @@ def identity(value):
     return hmac.new(trace['_key'], str(value).encode(), hashlib.sha256).hexdigest()
 
 
-def passages(name, documents):
+def passages(name: str, documents: Any) -> None:
     observer = _passage_observer.get()
     if observer is not None:
         observer(name, documents)
@@ -138,7 +142,7 @@ def usage(value):
 
 
 @contextmanager
-def span(operation, **attributes):
+def span(operation: str, **attributes: Any) -> Iterator[None]:
     trace = _trace.get()
     if trace is None:
         checkpoint()
@@ -167,13 +171,13 @@ def span(operation, **attributes):
         _parent.reset(token)
 
 
-def traced(operation):
-    def decorate(function):
+def traced(operation: str) -> Callable[[_F], _F]:
+    def decorate(function: _F) -> _F:
         @wraps(function)
         def wrapped(*args, **kwargs):
             with span(operation):
                 return function(*args, **kwargs)
-        return wrapped
+        return cast(_F, wrapped)
     return decorate
 
 
