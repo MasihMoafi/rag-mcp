@@ -1,13 +1,12 @@
 # Lists the released server.json in the official MCP Registry. GitHub proves the repository's owner to the
 # registry (OIDC), so no token or sign-in is stored. Run it by hand after the version in server.json is on PyPI,
-# or let a version tag start it. Steps follow the registry's guide:
+# or let the package release call it after publication. Steps follow the registry's guide:
 # https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/github-actions.mdx
 name: Publish to MCP Registry
 
 on:
   workflow_dispatch:
-  push:
-    tags: ["v*"]
+  workflow_call:
 
 permissions:
   contents: read
