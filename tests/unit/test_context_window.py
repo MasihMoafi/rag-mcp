@@ -15,7 +15,8 @@ def expand(radius=1, docs=DOCS, source=TEXT, match=None):
 
 
 def test_window_adds_exact_neighbours_preserving_order_score_and_hit():
-    result = expand()
+    result = expand(match={**DOCS[1], "heading": "Middle section"})
+    assert not result.get("heading")
     assert result["content"] == result["original_content"] == TEXT
     assert (result["start_offset"], result["end_offset"], result["location"]) == (0, len(TEXT), "L1-L3")
     assert result["id"] == DOCS[1]["id"] and result["score"] == 0.75

@@ -17,12 +17,6 @@ import shutil
 import sys
 from typing import Any, Callable, Dict, List
 
-# Central proxy manager — strip SOCKS, keep HTTP(S) for cloud/remote
-from utils.proxy import strip_socks as _strip_socks
-_strip_socks()
-
-import re
-
 import lancedb
 import pyarrow as pa
 from .backend_embeddings import embed_batch, embed_single

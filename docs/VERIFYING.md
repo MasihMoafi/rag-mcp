@@ -111,6 +111,13 @@ artifacts is not release evidence.
 
 ## Reporting
 
+The offline-contracts workflow uploads its tested wheel and npm archive as
+`rag-distributions`. When local builds are restricted, install that wheel
+from the successful run for the exact checkout commit. Keep the artifact
+hash and commit with the installation record; a version string alone does
+not identify an unpublished source revision. Do not invoke the publication
+workflow to produce a development install.
+
 Report the exact command or MCP tool, the checkout commit, whether the
 run was offline or hosted, and the artifacts produced. If a precondition
 is absent — a model cache, provider approval or platform dependency —

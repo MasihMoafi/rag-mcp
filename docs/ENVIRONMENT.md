@@ -42,3 +42,13 @@ Hosted embedding, reranking, contextual retrieval and answer synthesis
 transmit the configured text or evidence to that provider. Use
 `rag config reranker off` or `RAG_MCP_ANSWER_PROVIDER=off` when a run
 must remain retrieval-only.
+
+## Model-download proxies
+
+FastEmbed respects HTTP/HTTPS proxies and `NO_PROXY`; importing local
+database backends does not remove proxy variables. If a download proxy is
+unsupported (for example, `socks://`, or SOCKS without its transport extras),
+FastEmbed tries its cache only. A cache miss reports the proxy variable
+without exposing its URL or credentials, and setup saves no configuration.
+Use a supported HTTP/HTTPS proxy or prepare the model cache through a
+working download environment. Rag never silently bypasses the proxy.

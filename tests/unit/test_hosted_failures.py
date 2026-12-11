@@ -253,7 +253,34 @@ def test_a_cited_answer_names_each_source_document_without_its_path(monkeypatch)
     assert '/home/someone' not in evidence
 
 
-def test_without_an_answer_key_the_matching_passages_are_the_result(monkeypatch, tmp_path):
+@pytest.fixture
+def compact_json_passage(tmp_path):
+    from rag.parsers.json import extract_json_text
+
+    path = tmp_path / 'limits.json'
+    path.write_text('{"retry":true,"limit":10}', encoding='utf-8')
+    return {'file_path': str(path), 'content': extract_json_text(str(path)).splitlines()[1],
+            'location': 'L2', 'start_line': 2}
+
+
+def test_requested_json_passage_has_no_invented_source_line(monkeypatch, compact_json_passage):
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'fake')
+    selection = {'passage': 1, 'anchor': 'limit: 10', 'paraphrase': 'The limit is ten.',
+                 'caveat': 'No unit is specified.', 'addresses_request': True}
+
+    def response(path, payload, **kwargs):
+        evidence = payload['messages'][1]['content']
+        assert 'Source location: unavailable' in evidence and 'L2' not in evidence
+        return {'choices': [{'finish_reason': 'stop',
+                             'message': {'content': json.dumps({'selections': [selection]})}}]}
+
+    monkeypatch.setattr(hosted, '_post', response)
+    answer = hosted.synthesize_answer('Give one passage about the limit.', [compact_json_passage], {})
+    assert 'limits.json. Source location: unavailable.' in answer
+    assert '“limit: 10”' in answer and 'L2' not in answer
+
+
+def test_without_an_answer_key_the_matching_passages_are_the_result(monkeypatch, tmp_path, compact_json_passage):
     from rag import codex_answers
 
     monkeypatch.setattr(codex_answers, 'signed_in', lambda: False)
@@ -264,14 +291,17 @@ def test_without_an_answer_key_the_matching_passages_are_the_result(monkeypatch,
     monkeypatch.setattr(fetch, 'fetchExternalKnowledge', lambda **k: [
         {'content': 'Limits are 10 MiB per file.', 'file_path': str(tmp_path / 'limits.md'), 'location': 'L4-L6'},
         {'content': 'Uploads retry twice.', 'file_path': str(tmp_path / 'retry.md')},
+        compact_json_passage,
     ])
     synthesis = Mock()
     monkeypatch.setattr(hosted, 'synthesize_answer', synthesis)
     response = json.loads(server.query_knowledge_base('What are the limits?', str(tmp_path)))
     assert synthesis.call_count == 0
     assert response['result'].startswith(server.NO_ANSWER_KEY_NOTE)
+    assert 'candidate relevance is unverified' in response['result']
     assert '[1] limits.md (L4-L6)\nLimits are 10 MiB per file.' in response['result']
     assert '[2] retry.md\nUploads retry twice.' in response['result']
+    assert '[3] limits.json\nlimit: 10' in response['result'] and 'L2' not in response['result']
     assert str(tmp_path) not in response['result']
 
 

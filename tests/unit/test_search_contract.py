@@ -54,7 +54,7 @@ def test_search_uses_both_configured_retrieval_branches(pipeline):
 
 
 def test_search_empty_result_contract(pipeline):
-    assert pipeline.search("missing") == "No relevant information found."
+    assert pipeline.search("missing") == []
 
 
 @pytest.mark.parametrize("branch", ["search_fts", "search_vector"])

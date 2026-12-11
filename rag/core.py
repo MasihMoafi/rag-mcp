@@ -8,11 +8,6 @@ try:
 except ImportError:  # light install without PyTorch: CPU only, no sentence-transformers
     torch = None
 
-# HTTP(S) proxies carry cloud-provider traffic; only the unsupported SOCKS
-# catch-all interferes with local clients such as embedded Qdrant and LanceDB.
-from utils.proxy import strip_socks
-strip_socks()
-
 from .embeddings import build_embedder, probe_dimensions
 from .contextual_retrieval import AnthropicContextualizer
 from .lancedb_backend import LanceDBBackend
@@ -161,7 +156,7 @@ class RAGPipeline:
     _rrf_fusion = reranking.fuse_rankings
     _crossencoder_rerank = reranking.rerank_documents
 
-    def search(self, query: str) -> list[dict] | str:
+    def search(self, query: str) -> list[dict]:
         with self._queries.query():
             return self._search(query)
 
@@ -195,7 +190,7 @@ class RAGPipeline:
             # Model wrappers can own cycles that keep GPU tensors alive after close.
             gc.collect()
 
-    def _search(self, query: str) -> list[dict] | str:
+    def _search(self, query: str) -> list[dict]:
         """Return ranked passages from the configured local retrieval pipeline."""
         try:
             top_k = self.config.get("top_k", 50)
@@ -248,7 +243,7 @@ class RAGPipeline:
                 fused_docs = fused_docs[:candidate_k]
             
             if not fused_docs:
-                return "No relevant information found."
+                return []
             reranker_type = str(self.config.get("reranker_type", "auto")).lower()
             
             if reranker_type in {"disabled", "none", "off"}:

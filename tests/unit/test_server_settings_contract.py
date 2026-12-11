@@ -250,6 +250,73 @@ def test_multi_part_question_retrieves_facets_but_synthesizes_once(
     }
 
 
+def test_dependent_question_searches_original_and_contextual_facets(monkeypatch, tmp_path):
+    import json
+    import types
+    from rag import openrouter_pipeline
+
+    monkeypatch.setenv("RAG_MCP_CONFIG", str(tmp_path / "config.json"))
+    document = tmp_path / "notes.md"
+    document.write_text("Evidence.")
+    calls = []
+    captured = {}
+
+    def fetch(**kwargs):
+        calls.append(kwargs["query"])
+        return [{"id": "shared", "content": "shared"},
+                {"id": str(len(calls)), "content": f"unique {len(calls)}"}]
+
+    def synthesize(query, passages, config):
+        captured["passages"] = passages
+        return "Answer."
+
+    monkeypatch.setattr(server.importlib, "import_module", lambda _: types.SimpleNamespace(
+        fetchExternalKnowledge=fetch, expand_answer_context=lambda passages, *_args: passages))
+    monkeypatch.setattr(openrouter_pipeline, "synthesize_answer", synthesize)
+    query = "Which service owns the key, and how is it rotated?"
+    assert json.loads(server.query_knowledge_base(query, str(document))) == {"result": "Answer."}
+    assert calls[0] == query and len(calls) <= 3
+    assert all(query in facet for facet in calls)
+    assert len(captured["passages"]) <= 5
+    assert sum(p["content"] == "shared" for p in captured["passages"]) == 1
+
+
+@pytest.mark.parametrize("client", ["mcp", "cli", "studio"])
+def test_written_answer_cites_original_workspace_file(monkeypatch, tmp_path, client):
+    import json
+    from rag import openrouter_pipeline
+    from rag.execution import execute_run, public_response
+
+    root = tmp_path / "workspaces"
+    monkeypatch.setenv("RAG_MCP_WORKSPACE_DIR", str(root))
+    monkeypatch.setenv("RAG_MCP_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setenv("RAG_MCP_TRACE_DIR", str(tmp_path / "traces"))
+    monkeypatch.setenv("RAG_MCP_DATA_DIR", str(tmp_path / "data"))
+    store = WorkspaceStore(root)
+    store.replace("book", "Book", [{"id": "chapter", "name": "chapter.md", "source_type": "markdown",
+                                    "content": "Cedar evidence."}])
+    stored = next(store.resolve("book").iterdir())
+    passages = [{"content": "Cedar evidence.", "file_path": str(stored), "location": "L1"}]
+    monkeypatch.setattr(fetch, "fetchExternalKnowledge", lambda **kwargs: passages)
+    monkeypatch.setattr(fetch, "expand_answer_context", lambda evidence, *args: evidence)
+
+    def synthesize(query, evidence, config):
+        assert config["cite_sources"]
+        assert evidence[0]["name"] == "chapter.md"
+        return "Supported [1]."
+
+    monkeypatch.setattr(openrouter_pipeline, "synthesize_answer", synthesize)
+    if client == "mcp":
+        answer = server.query_knowledge_base("When?", workspace_id="book")
+    else:
+        answer = public_response(execute_run("When?", workspace_id="book", client=client))
+
+    expected = "Supported [1]."
+    if client != "studio":
+        expected += "\n\nSources:\nchapter.md:\n  [1] location: L1"
+    assert json.loads(answer) == {"result": expected}
+
+
 def test_single_content_facet_retrieves_without_answer_instructions(
     monkeypatch, tmp_path
 ):

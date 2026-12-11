@@ -127,6 +127,7 @@ def retrieval_response(result: dict[str, Any], *, include_content: bool = False)
             'workspace_id': result['workspace_id'],
             'workspace_revision': result['workspace_revision'],
             'configuration_revision': result['configuration_revision'],
+            'relevance_status': 'unverified' if passages else 'no_candidates',
             'passage_count': len(passages), 'passages': passages}
 
 
@@ -281,7 +282,9 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
                 except (ValueError, OSError):
                     pass  # Existing scope validation produces the public typed failure.
             response = server._query_knowledge_base(query, doc_path, extensions, workspace_id,
-                                                    selected_files=selected_files, all_sources=all_sources, cite_sources=client == 'studio', retrieval_only=mode == 'retrieve', answer_model=answer_model, workspace_store=workspace_store_scope,
+                                                    selected_files=selected_files, all_sources=all_sources, cite_sources=client in ('studio', 'cli', 'mcp'),
+                                                    name_sources=client in ('cli', 'mcp'),
+                                                    retrieval_only=mode == 'retrieve', answer_model=answer_model, workspace_store=workspace_store_scope,
                                                     source_names={path: source['name'] for path, source in source_paths.items()})
             with tracing.span('public.boundary'):
                 answer, failed = decode_public_answer(response)
@@ -291,8 +294,10 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
                 result['error'] = answer
             else:
                 result.update(status='success', answer=answer if mode == 'answer' else None)
-                if result['answer'] == ABSTENTION and checked is not None:
-                    # A refusal names its cause and never names sources.
+                # An empty search may also carry a skipped-file notice.
+                if mode == 'answer' and checked is not None and (
+                    answer == ABSTENTION or (checked == 0 and answer.startswith(ABSTENTION + '\n\n'))
+                ):
                     result['reason'] = (f"Search found {checked} passage{'s' if checked != 1 else ''}, "
                                         "but none of them answers the question." if checked
                                         else 'Search found no passages in the selected sources.')

@@ -322,8 +322,8 @@ _TOOL = {
         "broadening the scope. For coverage or absence claims, use multiple differently worded "
         "questions. On a scan-limit error, narrow doc_path and continue. With conversation_id, "
         "continue and save a turn in the shared workspace conversation. Returns a written answer when an "
-        "answer provider is configured; otherwise it returns the best matching passages, numbered with file name "
-        "and lines, for you to read and answer from. Scores and retrieval metadata remain internal."
+        "answer provider is configured, with cited files listed under the answer. Otherwise it returns the best "
+        "matching passages, numbered with file name and lines, for you to read and answer from. Scores and retrieval metadata remain internal."
     ),
     "inputSchema": {
         "type": "object",
@@ -1096,19 +1096,19 @@ def _validate_rag_scope(path: Path, extensions: list[str] | None = None, *, work
 
 
 NO_ANSWER_KEY_NOTE = (
-    'Best matching passages (no answer model is set up; sign in to Codex with `codex login`, or add an '
-    'OpenRouter key with `rag key set`, for written answers):'
+    'Best matching passages (candidate relevance is unverified). For written answers, sign in to Codex '
+    'with `codex login` or add an OpenRouter key with `rag key set`:'
 )
 
 
 def _passages_without_answer(passages: list[Mapping[str, Any]]) -> str:
     """Without an answer key, the evidence itself is the result: an agent reads it, a person skims it."""
-    if not passages:
-        return 'No passage in the selected scope matches the question.'
+    from rag.passage_answers import citation_location, citation_name
+
     blocks: list[str] = []
     for rank, passage in enumerate(passages, 1):
-        name = str(passage.get('name') or Path(str(passage.get('file_path') or passage.get('source') or '?')).name)
-        location = str(passage.get('location') or '')
+        name = citation_name(passage) or '?'
+        location = citation_location(passage, name)
         text = str(passage.get('original_content') or passage.get('content') or '').strip()
         blocks.append(f"[{rank}] {name}{f' ({location})' if location else ''}\n{text}")
     return NO_ANSWER_KEY_NOTE + '\n\n' + '\n\n'.join(blocks)
@@ -1128,7 +1128,9 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
     doc_path: str = "",
     extensions: list[str] | None = None,
     workspace_id: str = "",
-    *, selected_files: list[str] | None = None, all_sources: bool = False, cite_sources: bool = False, retrieval_only: bool = False, answer_model: str | None = None, workspace_store: bool = False, source_names: Mapping[str, str] | None = None,
+    *, selected_files: list[str] | None = None, all_sources: bool = False,
+    cite_sources: bool = False, name_sources: bool = False, retrieval_only: bool = False,
+    answer_model: str | None = None, workspace_store: bool = False, source_names: Mapping[str, str] | None = None,
 ) -> str:
     """Load and run RAG only after an explicit tool call."""
     tracing.annotate(server_source_sha256_at_startup=_SERVER_SOURCE_SHA256)
@@ -1224,13 +1226,16 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
             except Exception as exc:
                 return _query_failure('retrieval', exc, 'Check the document scope, index and embedding settings.')
         tracing.checkpoint()
+        # Older retrieval adapters returned this marker instead of an empty passage list.
+        if isinstance(value, str) and value == 'No relevant information found.':
+            value = []
         if isinstance(value, str):
             answer = value
         else:
             from rag.openrouter_pipeline import synthesize_answer
-            from rag.passage_answers import PassageAnswerError
+            from rag.passage_answers import ABSTENTION, PassageAnswerError, name_cited_sources
 
-            if not retrieval_only:
+            if value and not retrieval_only:
                 answer_context = retrieval_config()
                 radius = int(answer_context['context_radius'])
                 whole = int(answer_context['whole_document_chars'])
@@ -1239,6 +1244,9 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
             tracing.passages('synthesis_evidence', value)
             if retrieval_only:
                 return json.dumps({'result': 'Retrieval completed.'})
+            if not value:
+                tracing.annotate(skipped_reason='no_passages')
+                return json.dumps({'result': ABSTENTION + (f'\n\n{notice}' if notice else '')})
             if source_names:
                 named_passages: list[Mapping[str, Any]] = []
                 for passage in cast(list[Mapping[str, Any]], value):
@@ -1259,6 +1267,8 @@ def _query_knowledge_base(  # pyright: ignore[reportUnusedFunction] -- called by
                     {**embedding_config(), **retrieval_config(), 'answer_provider': provider, 'cite_sources': cite_sources,
                      **({'answer_model': answer_model} if answer_model is not None else {})},
                 )
+                if name_sources:
+                    answer = name_cited_sources(answer, cast(list[Mapping[str, Any]], value))
             except PassageAnswerError:
                 return json.dumps({'error': 'RAG answer synthesis returned an invalid or unsupported quote.'})
             except Exception as exc:

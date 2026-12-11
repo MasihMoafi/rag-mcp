@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from rag.passage_answers import (ABSTENTION, render_selections, requests_passages, requests_references,
+from rag.passage_answers import (ABSTENTION, name_cited_sources, render_selections, requests_passages, requests_references,
                                  selection_limits)
 
 
@@ -132,3 +132,68 @@ def test_invalid_quote_does_not_discard_a_verified_selection():
     assert 'PDF page 7.' in result
     assert 'A changed quote.' not in result
     assert 'only 1 selection' in result
+
+
+def test_named_sources_list_only_cited_file_names_never_paths():
+    passages = [{'file_path': '/private/a.md'}, {'name': 'b.pdf'}, {'file_path': '/private/c.md'}]
+    assert name_cited_sources('Friday [1], then [3] [9].', passages) == (
+        'Friday [1], then [3] [9].\n\nSources:\na.md:\n  [1]\nc.md:\n  [3]')
+    assert name_cited_sources('No citation.', passages) == 'No citation.'
+
+
+def test_repeated_cited_file_is_grouped_once():
+    passages = [
+        {'file_path': '/private/chapter.md', 'location': 'L1-L2'},
+        {'file_path': '/private/notes.md', 'location': 'L8'},
+        {'file_path': '/private/chapter.md', 'location': 'L5-L7'},
+    ]
+
+    result = name_cited_sources('Evidence [1] [2] [3].', passages)
+
+    assert result == (
+        'Evidence [1] [2] [3].\n\nSources:\n'
+        'chapter.md:\n'
+        '  [1] location: L1-L2\n'
+        '  [3] location: L5-L7\n'
+        'notes.md:\n'
+        '  [2] location: L8')
+
+
+def test_named_sources_include_verified_section_page_and_line_locations():
+    passages = [
+        {'file_path': '/private/chapter.md', 'heading': 'Chapter > Retrieval', 'location': 'L5-L7'},
+        {'name': 'book.pdf', 'location': 'p.12', 'page_number': 12},
+        {'name': 'notes.ipynb', 'location': 'cell 3'},
+    ]
+    assert name_cited_sources('Evidence [1] [2] [3].', passages) == (
+        'Evidence [1] [2] [3].\n\nSources:\n'
+        'chapter.md:\n'
+        '  [1] section: Chapter > Retrieval — location: L5-L7\n'
+        'book.pdf:\n'
+        '  [2] location: p.12\n'
+        'notes.ipynb:\n'
+        '  [3] location: cell 3')
+
+
+def test_named_sources_fall_back_to_line_range_and_never_expose_offsets_or_paths():
+    passages = [{'file_path': '/private/no-location.md', 'start_line': 8, 'end_line': 11,
+                 'start_offset': 30, 'end_offset': 60}]
+    result = name_cited_sources('Evidence [1].', passages)
+    assert result == 'Evidence [1].\n\nSources:\nno-location.md:\n  [1] location: L8-L11'
+    assert '/private' not in result and '30' not in result
+
+
+def test_citation_omits_raw_paths_and_extracted_text_lines():
+    passages = [
+        {'source': r'C:\private\notes.md', 'location': '/private/notes.md:4', 'heading': '/private'},
+        {'name': 'slides.pptx', 'location': 'L4-L6', 'start_line': 4},
+        {'name': 'report.pdf', 'location': 'L5', 'start_line': 5},
+    ]
+    assert name_cited_sources('See [1] [2] [3].', passages) == (
+        'See [1] [2] [3].\n\nSources:\nnotes.md:\n  [1]\nslides.pptx:\n  [2]\nreport.pdf:\n  [3]')
+
+
+@pytest.mark.parametrize('name', ['record.json', 'table.csv'])
+def test_citation_does_not_label_transformed_records_with_source_lines(name):
+    passage = {'name': name, 'location': 'L2-L4', 'start_line': 2, 'end_line': 4}
+    assert name_cited_sources('Evidence [1].', [passage]) == f'Evidence [1].\n\nSources:\n{name}:\n  [1]'

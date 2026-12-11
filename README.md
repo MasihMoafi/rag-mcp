@@ -245,6 +245,9 @@ the best 50 candidates with RRF, asks `cohere/rerank-4-fast` for the best five,
 then asks `deepseek/deepseek-v4.1-flash` for a concise grounded answer. The CLI
 prints that answer. The MCP answer tool returns the answer without private paths, scores, or internal retrieval data.
 When requested, the answer can include short quotes and available source references.
+Written CLI and MCP answers list the cited files once below the answer, with
+available section, page, cell or line locations. Workspace citations use the
+original document names rather than internal storage names.
 PDF page references use file positions. Missing printed page numbers remain unavailable.
 A query must name an explicit supported file, a narrow directory, or a saved workspace. Directory queries accept an optional file-type filter.
 With no OpenRouter key and no explicit reranker choice, a fresh local profile
@@ -446,6 +449,14 @@ without generating an answer. MCP `search_workspace` returns passage text only
 when `include_content` is true. `rag chunks` and MCP `get_workspace_chunks`
 provide paged chunk previews with text opt-in. Workspace mutations use revisions
 to reject stale changes. See [run inspection and privacy](docs/observability.md).
+
+Retrieval returns ranked candidates, not a judgment that they answer the
+question. Structured results mark nonempty candidates with
+`relevance_status: "unverified"`, or `"no_candidates"` when none were found.
+Scores from different retrieval and reranking models are not comparable;
+there is no universal relevance cutoff. Inspect the passages before using
+them as evidence. Empty answer queries return the standard refusal and an
+explicit reason that no passages were found.
 
 `rag evaluations`, `rag labels`, and `rag conversations` manage workspace
 questions, judgments, and answer conversations. Their MCP counterparts share

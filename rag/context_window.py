@@ -16,6 +16,8 @@ def _span(passage, source, path, start, end):
     last_line = first_line + raw.count('\n')
     return {**passage, 'content': text, 'original_content': text,
             'start_offset': start, 'end_offset': end, 'location': location,
+            # A wider span can cross the original hit's section boundary.
+            **({'heading': ''} if (start, end) != (passage['start_offset'], passage['end_offset']) else {}),
             'start_line': first_line if location.startswith('L') else 0,
             'end_line': last_line if location.startswith('L') else 0,
             'page_number': source.count('\f', 0, start) + 1 if location.startswith('p.') else 0}
