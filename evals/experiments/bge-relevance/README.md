@@ -18,3 +18,8 @@ returned passages, the fixture hash and the version of FastEmbed.
 Cosine admission acts on the vector channel. A passage that independently matches the
 lexical search can still be returned. Unknown encoders and other distance metrics
 retain their existing behavior.
+
+At the fitted floor of 0.58, the first held-out run ranked all six paraphrases
+first and rejected the two nonsense queries. Three fluent negatives still returned
+passages because the raw identifier field matched only “in” or “on”. The fixture
+and fitted floor were frozen for the replay after correcting prose keyword search.

@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'pyproject.toml'
+      - 'uv.lock'
       - 'rag/core.py'
       - 'rag/relevance.py'
       - 'rag/embeddings.py'
