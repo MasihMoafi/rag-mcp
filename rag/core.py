@@ -12,7 +12,7 @@ from .embeddings import build_embedder, probe_dimensions
 from .contextual_retrieval import AnthropicContextualizer
 from .lancedb_backend import LanceDBBackend
 from . import ingestion, parsing, reranking, tracing
-from .bm25 import BM25Index
+from .bm25 import BM25Index, prose_keyword_query
 from .chunking import chunk_text, chunk_document
 from .index_lifecycle import open_or_build
 from .query_lifecycle import QueryLifecycle
@@ -228,7 +228,8 @@ class RAGPipeline:
                 vector_results = [(doc, doc.get("score", 0)) for doc in vector_results_qdrant]
                 print("[RAG V2] Step 4: BM25 search...")
                 with tracing.span('retrieval.lexical'):
-                    bm25_results = self.bm25_index.search(query, k=top_k)
+                    terms = prose_keyword_query(query) if self.config.get("keyword_stemming") else query
+                    bm25_results = self.bm25_index.search(terms, k=top_k)
                     tracing.passages('candidates', [dict(doc, score=score) for doc, score in bm25_results])
             print("[RAG V2] Step 5: RRF fusion...")
             with tracing.span('retrieval.rrf', candidate_limit=candidate_k, score_kind='rrf'):

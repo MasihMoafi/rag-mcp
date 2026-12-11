@@ -19,24 +19,13 @@ from typing import Any, Callable, Dict, List
 
 import lancedb
 import pyarrow as pa
-from tantivy import Filter, TextAnalyzerBuilder, Tokenizer
+from .bm25 import prose_keyword_query
 from .backend_embeddings import embed_batch, embed_single
 
 
 _IDENTIFIER_BOUNDARY = re.compile(
     r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[_:./\\-]+"
 )
-
-
-def _prose_keyword_query(text: str) -> str:
-    """Keep the unstemmed symbol field from matching only English stop words."""
-    # Leave quoted phrases, identifiers, operators and exact code syntax to FTS.
-    if not re.fullmatch(r"[a-zA-Z0-9\s.,!?']+", text) or re.search(r"\b(?:AND|OR|NOT)\b", text):
-        return text
-    analyzer = (TextAnalyzerBuilder(Tokenizer.simple()).filter(Filter.lowercase())
-                .filter(Filter.stopword("english")).build())
-    words = analyzer.analyze(text)
-    return " ".join(words) or text
 
 
 class LanceDBBackend:
@@ -287,7 +276,7 @@ class LanceDBBackend:
                     words = " ".join(stripped.replace('"', " ").split())
                     results = keyword_search(words, fts_columns) if words else []
             else:
-                terms = _prose_keyword_query(query) if self.keyword_stemming else query
+                terms = prose_keyword_query(query) if self.keyword_stemming else query
                 results = keyword_search(terms, fts_columns)
             formatted = []
             for hit in results:

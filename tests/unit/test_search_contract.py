@@ -105,3 +105,20 @@ def test_uncalibrated_dense_score_is_preserved(pipeline, provider, model, metric
     pipeline.config.update(embed_provider=provider, distance_metric=metric)
     pipeline.vector_db.search_vector.return_value = [row]
     assert pipeline.search("paraphrase") == [row]
+
+
+def test_qdrant_prose_keywords_require_more_than_a_function_word(pipeline):
+    from rag.bm25 import BM25Index
+
+    pipeline.backend_type = "qdrant"
+    pipeline.config["keyword_stemming"] = True
+    pipeline.vector_db.search = Mock(return_value=[])
+    pipeline.bm25_index = BM25Index()
+    row = {"id": "1", "content": "Suitcases arrive on the airport carousel."}
+    pipeline.bm25_index.add_document(row)
+
+    assert pipeline.search("museum opening hours on Sundays") == []
+    assert pipeline.search("lost luggage at the airport") == [row]
+    assert pipeline.search("on") == [row]
+    pipeline.config["keyword_stemming"] = False
+    assert pipeline.search("museum opening hours on Sundays") == [row]
