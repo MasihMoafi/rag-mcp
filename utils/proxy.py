@@ -35,11 +35,17 @@ def normalized_download_environment() -> dict[str, str] | None:
     DNS requests. Preserve credentials, exclusions and every unrelated variable.
     """
     environment = os.environ.copy()
-    changed = False
+    uses_socks = False
     for name in ('http_proxy', 'https_proxy', 'all_proxy',
                  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'):
         value = environment.get(name, '')
-        if value.partition('://')[0].lower() == 'socks' and '://' in value:
-            environment[name] = 'socks5h://' + value.partition('://')[2]
-            changed = True
-    return environment if changed else None
+        scheme, separator, address = value.partition('://')
+        if separator and scheme.lower() in {'socks', 'socks5', 'socks5h'}:
+            uses_socks = True
+            if scheme.lower() == 'socks':
+                environment[name] = 'socks5h://' + address
+    if uses_socks:
+        # Older Xet transports cannot use SOCKS. Keep downloads on HTTP clients.
+        environment['HF_HUB_DISABLE_XET'] = '1'
+        return environment
+    return None

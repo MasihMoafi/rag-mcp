@@ -66,14 +66,15 @@ def test_search_dependency_error_contract(pipeline, branch):
 
 
 @pytest.mark.parametrize('backend', ['lancedb', 'qdrant'])
-def test_weak_vector_neighbors_do_not_reach_fusion_or_fill_result_limit(pipeline, backend):
+@pytest.mark.parametrize('provider', ['fastembed', 'FastEmbed'])
+def test_weak_vector_neighbors_do_not_reach_fusion_or_fill_result_limit(pipeline, backend, provider):
     from rag.relevance import BGE_SMALL_EN_COSINE_FLOOR
 
     floor = BGE_SMALL_EN_COSINE_FLOOR
     strong = {'id': 'semantic', 'score': floor}
     weak = {'id': 'weak', 'score': floor - .01}
     exact = {'id': 'weak', 'score': 7.5}
-    pipeline.config.update(embed_provider='fastembed', balanced_candidates=True)
+    pipeline.config.update(embed_provider=provider, balanced_candidates=True)
     pipeline.embedding_fn = SimpleNamespace(model_name='BAAI/bge-small-en-v1.5')
     pipeline.backend_type = backend
     if backend == 'qdrant':

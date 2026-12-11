@@ -100,6 +100,11 @@ def test_socks_alias_downloads_via_both_transports_without_changing_parent(monke
     from threading import Thread
 
     destinations = []
+    # An installed launcher must not execute a same-named package in the user's cwd.
+    conflicting = tmp_path / 'rag'
+    conflicting.mkdir()
+    (conflicting / '__init__.py').write_text("raise RuntimeError('workspace package executed')\n")
+    monkeypatch.chdir(tmp_path)
 
     class Proxy(socketserver.BaseRequestHandler):
         def read(self, count):
@@ -135,9 +140,10 @@ def test_socks_alias_downloads_via_both_transports_without_changing_parent(monke
 from pathlib import Path
 import httpx
 import requests
+import os
 class TextEmbedding:
     def __init__(self, model_name, cache_dir, lazy_load=False):
-        assert lazy_load
+        assert lazy_load and os.environ['HF_HUB_DISABLE_XET'] == '1'
         assert requests.get('http://models.invalid/model', timeout=5).text == 'model'
         assert httpx.get('http://models.invalid/model', timeout=5).text == 'model'
         Path(cache_dir).mkdir(parents=True, exist_ok=True)

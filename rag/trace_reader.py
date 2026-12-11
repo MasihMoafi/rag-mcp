@@ -12,7 +12,7 @@ _ID = re.compile(r'[0-9a-f]{32}')
 _MAX_READ_BYTES = 4 * 1024 * 1024
 _SCALARS = {
     'provider', 'model', 'embedding_model', 'reranker_model', 'cache_state',
-    'backend', 'distance_metric', 'score_kind',
+    'backend', 'distance_metric', 'score_kind', 'dense_cosine_floor', 'dense_rejected_count',
     'chunk_size', 'chunk_overlap', 'candidate_limit', 'final_limit',
     'source_count', 'input_count', 'output_count', 'facet_count',
     'candidates_count', 'selected_count', 'synthesis_evidence_count',

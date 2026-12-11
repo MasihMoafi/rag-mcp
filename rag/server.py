@@ -31,7 +31,7 @@ from rag.mcp_stdio import RequestQueue, protocol_writer  # noqa: E402
 from rag.workspaces import WorkspaceStore  # noqa: E402
 
 _SERVER_NAME = "rag-mcp"
-_SERVER_VERSION = "0.3.1"
+_SERVER_VERSION = "0.3.2"
 _use_content_length_framing = False
 _initialized = False
 _wire_write: Callable[[dict[str, Any], bool], None] | None = None

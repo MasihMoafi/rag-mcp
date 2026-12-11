@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -67,6 +68,27 @@ def fit(rows):
     }
 
 
+def cli_smoke(root, positives, negatives):
+    # Exercise the installed CLI using a positive that lexical search missed
+    # and the reported nonsense query, on the same public held-out documents.
+    positive = next(row for row in positives if row["target"] not in row["lexical"])
+    negative = next(row for row in negatives if row["query"] == "xyzzy quuxblort")
+    results = []
+    for row in [positive, negative]:
+        command = [str(Path(sys.executable).with_name("rag")), "search", row["query"],
+                   "--path", str(root / "held_out"), "--json"]
+        response = subprocess.run(command, capture_output=True, text=True, check=True,
+                                  env={**os.environ, "RAG_MCP_EMBED_PROVIDER": "fastembed",
+                                       "RAG_MCP_EMBED_MODEL": MODEL, "RAG_MCP_RERANKER_TYPE": "off",
+                                       "RAG_MCP_ANSWER_PROVIDER": "off"})
+        passages = json.loads(response.stdout)["passages"]
+        returned = [int(Path(doc["name"]).stem) for doc in passages]
+        expected = [] if row["target"] is None else [row["target"]]
+        assert returned[:1] == expected, (row["query"], returned)
+        results.append({"query": row["query"], "returned": returned})
+    return results
+
+
 def main(report_path):
     examples = json.loads(CASES.read_text())
     report = {"model": MODEL, "fastembed_version": version("fastembed"),
@@ -102,6 +124,7 @@ def main(report_path):
             if (summary["paraphrases_at_1"] != len(positives) or not summary["semantic_only_hits"]
                     or summary["irrelevant_queries_empty"] != len(negatives)):
                 raise SystemExit("Held-out retrieval regression; see the per-query report.")
+            report["cli_smoke"] = cli_smoke(root, positives, negatives)
     finally:
         report_path.write_text(json.dumps(report, indent=2) + "\n")
 

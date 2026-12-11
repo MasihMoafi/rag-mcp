@@ -56,4 +56,5 @@ alias, Rag first tries the cache, then downloads in a separate process using
 the normalized proxy settings; credentials, `NO_PROXY` exclusions and the
 parent process environment remain unchanged. The child downloads model files
 without inference; the parent loads them from the cache. `socks5://` and
-`socks5h://` are also supported directly. Rag never silently bypasses the proxy.
+`socks5h://` use the same isolated download path. The child disables the optional
+Xet transfer backend so older Xet installations cannot break SOCKS downloads. Rag never silently bypasses the proxy.

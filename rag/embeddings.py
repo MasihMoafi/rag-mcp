@@ -117,7 +117,7 @@ def _load_fastembed(model_class, model_name: str, *, kind: str = 'embedding'):
     import sys
 
     try:
-        subprocess.run([sys.executable, '-m', 'rag.model_download', kind, model_name, cache_dir],
+        subprocess.run([sys.executable, str(Path(__file__).with_name('model_download.py')), kind, model_name, cache_dir],
                        env=download_environment, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        check=True, timeout=600)
