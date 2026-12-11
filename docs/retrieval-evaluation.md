@@ -1,6 +1,6 @@
 # Compare two retrieval settings
 
-This example measures what happens when you widen the candidate shortlist from
+This example measures what happens when you increase the limit on returned passages from
 one passage to two. It uses keyword search, two questions with one relevant
 passage each, and a third question with two. You need `rag` on your path and
 Python 3. The example uses temporary files and runs without an API key.
@@ -57,15 +57,15 @@ with TemporaryDirectory(prefix="rag-evaluation-") as directory:
         rag("evaluations", "demo", "--add", query)
 
     for limit, expected_recall in [(2, 1.0), (1, 0.8333)]:
-        env["RAG_MCP_CANDIDATE_K"] = str(limit)
+        env["RAG_MCP_RERANK_TOP_K"] = str(limit)
         batch = rag("evaluations", "demo", "--run")
         assert batch["status"] == "success", batch["error"]
-        print(f"Candidate limit: {limit}")
+        print(f"Returned passage limit: {limit}")
         for question, row in zip(batch["questions"], batch["rows"]):
             query, run_id = question["question"], row["run_id"]
             passages = rag("runs", run_id, "--result")["evidence"]
             expected = questions[query]
-            assert len(passages) == min(limit, len(expected))
+            assert len(passages) == min(limit, len(expected)), (query, limit, passages)
             assert {passage["name"] for passage in passages} <= expected
             for passage in passages:
                 print(f"  {query} [{passage['rank']}] {passage['content'].strip()}")
@@ -79,8 +79,8 @@ with TemporaryDirectory(prefix="rag-evaluation-") as directory:
 PY
 ```
 
-With two candidates, the `filter` question finds both the greenhouse and the
-workshop passages, and mean recall is **1.0000**. With one candidate, it finds
+With a limit of two, the `filter` question finds both the greenhouse and the
+workshop passages, and mean recall is **1.0000**. With a limit of one, it finds
 one of them. The other questions still find their one relevant passage each, so
 mean recall is **(1 + 1 + 0.5) / 3 = 0.8333**. The second run reuses the human
 relevance labels from the first because the sources and questions match.
