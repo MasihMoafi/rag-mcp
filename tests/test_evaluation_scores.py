@@ -17,7 +17,8 @@ def stores(tmp_path):
     return workspaces, snapshot['revision'], results, EvaluationLabelStore(workspaces, results)
 
 
-def save_batch(stores, batch_id, passages_by_question, *, revision=None, questions=('q1', 'q2')):
+def save_batch(stores, batch_id, passages_by_question, *, revision=None, questions=('q1', 'q2'),
+               question_revision='r1', question_texts=None):
     workspaces, current, results, labels = stores
     rows = []
     for index, question in enumerate(questions):
@@ -27,10 +28,11 @@ def save_batch(stores, batch_id, passages_by_question, *, revision=None, questio
         results.save({'schema_version': 1, 'run_id': run_id, 'workspace_id': 'book', 'status': 'success', 'evidence': evidence})
         rows.append({'question_id': question, 'run_id': run_id, 'status': 'success', 'passage_count': len(evidence),
                      'source_count': 1 if evidence else 0, 'duration_ms': 1.0, 'error': None})
+    question_texts = question_texts or {}
     labels.batches.save({'schema_version': 1, 'workspace_id': 'book', 'batch_id': batch_id, 'status': 'success',
-        'started_unix': 1.0, 'finished_unix': 2.0, 'error': None, 'question_revision': 'r1',
+        'started_unix': 1.0, 'finished_unix': 2.0, 'error': None, 'question_revision': question_revision,
         'workspace_revision': revision or current, 'configuration_revision': '0' * 64, 'source_ids': ['doc'],
-        'questions': [{'id': item, 'question': f'{item}?'} for item in questions], 'rows': rows})
+        'questions': [{'id': item, 'question': question_texts.get(item, f'{item}?')} for item in questions], 'rows': rows})
     return {row['question_id']: row['run_id'] for row in rows}
 
 
@@ -90,6 +92,25 @@ def test_a_miss_scores_zero_and_unlabelled_passages_are_counted(stores):
 
     assert summary['hit_rate'] == 0.0 and summary['recall'] == 0.0 and summary['mrr'] == 0.0 and summary['ndcg'] == 0.0
     assert summary['unjudged_passages'] == 2
+
+
+def test_edited_question_does_not_inherit_labels_but_unchanged_question_does(stores):
+    original_id, edited_id = 'a' * 32, 'b' * 32
+    original = save_batch(stores, original_id, {'q1': [ANSWER, NOISE], 'q2': [OTHER_NOISE]})
+    mark(stores, original_id, original['q1'], 1, 'relevant')
+    mark(stores, original_id, original['q2'], 1, 'relevant')
+    edited = save_batch(stores, edited_id, {'q1': [ANSWER, NOISE], 'q2': [OTHER_NOISE]},
+                        question_revision='r2', question_texts={'q1': 'What is the new question?'})
+
+    scores = score_batch('book', edited_id, stores[3])
+    changed, unchanged = scores['questions']
+    assert changed['gold_count'] == 0 and changed['hit'] is None
+    assert unchanged['gold_count'] == 1 and unchanged['hit'] == 1.0
+    assert scores['summary']['unjudged_passages'] == 2
+
+    mark(stores, edited_id, edited['q1'], 2, 'relevant')
+    assert score_batch('book', edited_id, stores[3])['questions'][0]['relevant_ranks'] == [2]
+    assert score_batch('book', original_id, stores[3])['questions'][0]['relevant_ranks'] == [1]
 
 
 def test_labels_from_different_sources_are_not_right_answers(stores):

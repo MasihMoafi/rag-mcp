@@ -43,6 +43,10 @@ python3 -c 'import json,sys; r=json.load(open(sys.argv[1]))["result"]; assert r.
 printf '%s\n%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize"}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_workspace","arguments":{"workspace_id":"smoke","query":"launch codename","include_content":true}}}' |
   "$rag" mcp > "$scratch/mcp.jsonl"
 python3 -c 'import json,sys; r=[json.loads(x) for x in open(sys.argv[1])]; assert any(t["name"]=="query_knowledge_base" for t in r[1]["result"]["tools"]); result=r[2]["result"]; assert not result.get("isError",False); assert "Cedar Lantern" in result["content"][0]["text"]' "$scratch/mcp.jsonl"
+walkthrough="$(dirname "$0")/../../docs/retrieval-evaluation.md"
+awk '/^```bash$/ { in_block=1; next } /^```$/ { in_block=0 } in_block' "$walkthrough" > "$scratch/evaluation.sh"
+test -s "$scratch/evaluation.sh"
+RAG_EVAL_DEMO_RAG="$rag" bash "$scratch/evaluation.sh"
 mock_script="$(dirname "$0")/mock_embeddings.py"
 python3 "$mock_script" 18089 "$scratch/mock.jsonl" &
 mock_pid=$!

@@ -21,7 +21,7 @@ type: scoped hybrid-RAG CLI and MCP server for agents and document workflows
 
 **A coding agent should not have to choose between opening files one at a time and dumping an entire repository into context.**
 
-Beta · v0.3.1 · Linux (verified; Python 3.13)
+Beta · Linux (verified with Python 3.10 and 3.13)
 
 [Install](#quick-start) • [Evals](#benchmark--retrieval-evaluations) • [How it works](#how-it-works) • [Deep-Dive Post](https://masihmoafi.com/projects/rag-mcp)
 
@@ -98,6 +98,8 @@ Record the service date in the greenhouse logbook.
 
 This is a passage returned by the local keyword index. The run ID, paths and
 log lines can vary.
+
+To measure a retrieval change, [compare two settings on three labeled questions](docs/retrieval-evaluation.md).
 
 <details>
 <summary>More commands and client setup</summary>

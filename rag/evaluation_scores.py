@@ -1,7 +1,7 @@
 """Retrieval scores for one evaluation batch against passages a person marked relevant.
 
-Right answers are the relevant labels from every batch over the same sources, so a batch
-run with another configuration is scored against the same answers.
+Share relevance labels between batches when the sources and the question's ID and text match.
+This keeps comparisons across retrieval configurations tied to the same judgments.
 """
 from __future__ import annotations
 
@@ -23,19 +23,27 @@ def _matches(passage, span):
     return overlap > 0 and overlap * 2 >= shorter
 
 
-def _judgments(workspace_id, revision, labels):
+def _judgments(workspace_id, batch, labels):
     """Right answers per question (groups of spans that match each other) and every judged span."""
     directory = labels.batches.path(workspace_id, '0' * 32).parent
+    questions = {item['id']: item['question'] for item in batch['questions']}
     answers, judged = {}, {}
     for path in sorted(directory.glob('*.labels.json')):
         batch_id = path.name.removesuffix('.labels.json')
         try:
-            if labels.batches.get(workspace_id, batch_id)['workspace_revision'] != revision:
+            labeled_batch = labels.batches.get(workspace_id, batch_id)
+            if labeled_batch['workspace_revision'] != batch['workspace_revision']:
+                continue
+            matching_ids = {item['id'] for item in labeled_batch['questions']
+                            if questions.get(item['id']) == item['question']}
+            if not matching_ids:
                 continue
             items = labels.get(workspace_id, batch_id)['labels']
         except (OSError, ValueError):
             continue
         for item in items:
+            if item['question_id'] not in matching_ids:
+                continue
             judged.setdefault(item['question_id'], []).append(item)
             if item['label'] != 'relevant':
                 continue
@@ -64,7 +72,7 @@ def _score(relevant_ranks, gain_ranks, answers_found, answer_count, passage_coun
 def score_batch(workspace_id: str, batch_id: str, labels: EvaluationLabelStore | None = None) -> dict[str, Any]:
     labels = labels or EvaluationLabelStore()
     batch = labels.batches.get(workspace_id, batch_id)
-    answers, judged = _judgments(workspace_id, batch['workspace_revision'], labels)
+    answers, judged = _judgments(workspace_id, batch, labels)
     questions, unjudged_passages, missing = [], 0, 0
     for row in batch['rows']:
         groups = answers.get(row['question_id'], [])
