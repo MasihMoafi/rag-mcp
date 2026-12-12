@@ -10,16 +10,18 @@ from rag.embeddings import OpenAICompatibleWrapper
 
 def test_provider_requests_omit_optional_project_metadata(monkeypatch):
     received = {}
+    payloads = {}
     replies = {
         '/embeddings': {'data': [{'index': 0, 'object': 'embedding', 'embedding': [0.6, 0.8]}],
                         'model': 'test', 'object': 'list', 'usage': {'prompt_tokens': 1, 'total_tokens': 1}},
-        '/rerank': {'results': [{'index': 0, 'relevance_score': 0.9}]},
+        '/rerank': {'results': [{'index': 1, 'relevance_score': 0.2},
+                                {'index': 0, 'relevance_score': 0.9}]},
         '/chat/completions': {'choices': [{'finish_reason': 'stop', 'message': {'content': 'Friday.'}}]},
     }
 
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
-            self.rfile.read(int(self.headers['Content-Length']))
+            payloads[self.path] = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             received[self.path] = self.headers
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -37,7 +39,10 @@ def test_provider_requests_omit_optional_project_metadata(monkeypatch):
         worker.start()
         try:
             client.embed_documents(['Friday'])
-            assert hosted.OpenRouterReranker(config).predict([['When?', 'Friday']]) == [0.9]
+            pairs = [['When?', text] for text in ('Friday', 'Friday.', 'Friday')]
+            assert hosted.OpenRouterReranker(config).predict(pairs) == [0.9, 0.2, 0.9]
+            assert payloads['/rerank']['documents'] == ['Friday', 'Friday.']
+            assert payloads['/rerank']['top_n'] == 2
             assert hosted.synthesize_answer('When?', [{'content': 'Friday'}], config) == 'Friday.'
         finally:
             server.shutdown()

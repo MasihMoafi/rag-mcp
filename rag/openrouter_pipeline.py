@@ -157,7 +157,10 @@ class OpenRouterReranker:
         query = pairs[0][0]
         if any(len(pair) != 2 or pair[0] != query for pair in pairs):
             raise ValueError("Hosted reranking requires one query paired with every passage.")
-        passages = [pair[1] for pair in pairs]
+        # Score identical provider inputs once. Keep source identity and all original ranks.
+        positions: dict[str, int] = {}
+        indices = [positions.setdefault(text, len(positions)) for _, text in pairs]
+        passages = list(positions)
         tracing.annotate(input_count=len(passages))
         response = _post(
             "/rerank",
@@ -188,7 +191,8 @@ class OpenRouterReranker:
             scores[index] = float(score)
         if any(score is None for score in scores):
             raise RuntimeError("OpenRouter reranker omitted one or more passages.")
-        return [score for score in scores if score is not None]
+        unique_scores = [score for score in scores if score is not None]
+        return [unique_scores[index] for index in indices]
 
 
 @tracing.traced('synthesis')
