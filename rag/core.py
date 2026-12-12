@@ -16,7 +16,7 @@ from .bm25 import BM25Index, prose_keyword_query
 from .chunking import chunk_text, chunk_document
 from .index_lifecycle import open_or_build
 from .query_lifecycle import QueryLifecycle
-from .relevance import cosine_floor
+from .relevance import dense_admission_floor
 
 
 def select_device() -> str:
@@ -237,9 +237,10 @@ class RAGPipeline:
             )
             print("[RAG V2] Step 5: RRF fusion...")
             with tracing.span('retrieval.rrf', candidate_limit=candidate_k, score_kind='rrf'):
-                floor = cosine_floor(self.config.get('embed_provider'),
-                                     getattr(self.embedding_fn, 'model_name', None),
-                                     dense_attributes['distance_metric'])
+                floor = dense_admission_floor(
+                    self.config.get('embed_provider'),
+                    getattr(self.embedding_fn, 'model_name', None),
+                    dense_attributes['distance_metric'], vector_results, bool(bm25_results))
                 if floor is not None:
                     original_count = len(vector_results)
                     vector_results = [(doc, score) for doc, score in vector_results if score >= floor]
@@ -253,15 +254,9 @@ class RAGPipeline:
                                               k=self.config.get("rrf_k", 60),
                                               on_ranked=record_fusion_scores)
                 if self.config.get("balanced_candidates"):
-                    channels = [vector_results, bm25_results]
-                    limit = candidate_k
-                    if not rerank:
-                        # Balance the visible window. Leave room for the fusion winner
-                        # even when it is below both channels' individual cutoffs.
-                        limit = min(candidate_k, rerank_top_k)
-                        share = (limit - 1) // 2
-                        channels = [channel[:share] for channel in channels]
-                    fused_docs = reranking.balanced_candidates(fused_docs, channels, limit)
+                    limit = candidate_k if rerank else min(candidate_k, rerank_top_k)
+                    fused_docs = reranking.balanced_candidates(
+                        fused_docs, [vector_results, bm25_results], limit, keep_first=not rerank)
                 fused_docs = fused_docs[:candidate_k]
             
             if not fused_docs:

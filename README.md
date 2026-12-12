@@ -460,9 +460,17 @@ question. Structured results mark nonempty candidates with
 For the default local encoder (`BAAI/bge-small-en-v1.5` via FastEmbed),
 cosine vector matches below 0.58 are excluded before rank fusion. This
 model-specific floor is checked with [calibration and held-out search cases](evals/experiments/bge-relevance/).
-It is not a probability of relevance: independently matching keyword passages
-remain eligible, and other encoders and distance metrics are not filtered by
-this cutoff.
+For a search with at least ten vector candidates and no keyword hits, the
+local encoder also screens weak clusters. If the best score is below 0.62
+and leads the third score by less than 0.04, the search returns no passages.
+This heuristic can miss closely scored paraphrases. Keyword matches remain
+eligible. Other encoders and distance metrics retain their own scores.
+
+With balanced selection enabled and no active reranker, the first fused
+passage keeps its place. For three or more results, keyword and semantic
+search take turns filling the remaining places, then the selected passages
+appear in fused order. An active reranker receives the full candidate budget.
+
 Scores from different retrieval and reranking models are not comparable;
 there is no universal relevance cutoff. Inspect the passages before using
 them as evidence. Empty answer queries return the standard refusal and an

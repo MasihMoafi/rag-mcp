@@ -149,3 +149,24 @@ def test_active_reranker_still_sees_full_candidate_pool(pipeline):
     pipeline.vector_db.search_fts.return_value = docs
     assert pipeline.search('question') == [docs[5], docs[4]]
     assert len(pipeline.reranker.predict.call_args.args[0]) == 6
+
+
+def test_only_weak_semantic_clusters_in_larger_scopes_are_screened(pipeline):
+    pipeline.config.update(embed_provider='fastembed', top_k=10)
+    pipeline.embedding_fn = SimpleNamespace(model_name='BAAI/bge-small-en-v1.5')
+    docs = [{'id': i, 'score': .59} for i in range(10)]
+    pipeline.vector_db.search_vector.return_value = docs
+    assert pipeline.search('unrelated topic') == []
+
+    pipeline.vector_db.search_vector.return_value = docs[:2]
+    assert pipeline.search('small scope') == docs[:2]
+    pipeline.vector_db.search_vector.return_value = docs
+    pipeline.vector_db.search_fts.return_value = [docs[0]]
+    assert pipeline.search('literal term')[0] == docs[0]
+    pipeline.vector_db.search_fts.return_value = []
+    docs[0]['score'] = .68
+    assert pipeline.search('strong paraphrase')[0] == docs[0]
+    docs[0]['score'] = .60
+    for doc in docs[2:]:
+        doc['score'] = .48
+    assert pipeline.search('distinct paraphrase') == docs[:2]

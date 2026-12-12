@@ -69,6 +69,13 @@ everyday guides and three short policies. It has 15 answerable and nine
 unrelated questions. Its guides reuse the existing FastEmbed evaluation,
 so these results are a regression check on mixed material.
 
+The transfer scope tests eight short service notices alongside five other
+source files. Its ten answerable and six unrelated questions include
+distractors that share words with code. The hybrid report logs the first
+three and last retrieved cosine scores, keyword count and leading keyword
+scores before filtering. The unbalanced profile disables candidate balancing
+and keeps the same model-specific relevance filter.
+
 The report counts the expected text in the first passage and anywhere in
 the first five. Inspect misses after edits to the source files. For unrelated
 questions only an empty result counts as correct. The first call includes
