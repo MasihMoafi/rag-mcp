@@ -84,8 +84,14 @@ def measure(root, corpus, profile, cases):
             name, _, expected = cases[i - 2]
             hits = result['passages'][:5]
             times.append(elapsed)
+            trace = json.loads((root / 'traces' / f"trace-{result['run_id']}.json").read_text())
+            if profile == 'hybrid':
+                channels = {s['operation']: s['attributes'].get('candidates', []) for s in trace['spans']}
+                scores = [round(row['score'], 3) for row in channels['retrieval.dense']]
+                lexical = channels['retrieval.lexical']
+                print('evidence', name, scores[:3], scores[-1:], 'lexical', len(lexical),
+                      [round(row['score'], 2) for row in lexical[:2]])
             if PROFILES[profile].get('RERANKER_TYPE') == 'fastembed' and hits:
-                trace = json.loads((root / 'traces' / f"trace-{result['run_id']}.json").read_text())
                 spans = [s for s in trace['spans'] if s['operation'] == 'selection.rerank']
                 span = spans[-1]
                 if span['status'] == 'skipped':
