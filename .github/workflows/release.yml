@@ -116,6 +116,7 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/python/
+          skip-existing: true
 
   publish-npm:
     if: github.event_name == 'push' && vars.PUBLISH_ENABLED == 'true'
@@ -129,7 +130,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@11.13.0
       - uses: actions/download-artifact@v8
         with:
           name: release-artifacts
@@ -138,11 +139,19 @@ jobs:
         run: |
           cd dist
           sha256sum -c SHA256SUMS
-          npm publish ./*.tgz --provenance --access public
+          version="${GITHUB_REF_NAME#v}"
+          if ! npm view "ragmcp-cli@$version" version >/dev/null 2>&1; then
+            npm publish ./*.tgz --ignore-scripts --provenance --access public
+          fi
+          for _ in {1..10}; do
+            if [[ "$(npm view ragmcp-cli version --prefer-online)" == "$version" ]]; then exit 0; fi
+            sleep 6
+          done
+          exit 1
 
   publish-mcp:
     if: github.event_name == 'push' && vars.PUBLISH_ENABLED == 'true'
-    needs: publish-npm
+    needs: publish-pypi
     permissions:
       contents: read
       id-token: write
