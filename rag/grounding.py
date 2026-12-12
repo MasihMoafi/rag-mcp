@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .claim_support import check_support, cuts_number
 from .passage_answers import ABSTENTION, PassageAnswerError, name_cited_sources
 
 INSTRUCTIONS = (
@@ -15,6 +16,8 @@ INSTRUCTIONS = (
     "containing the supporting fact. Use the body, never a filename or location header. "
     "Check all passages, including lower ranks, for each part of the question. Include each "
     "independent fact with its own support. Preserve conflicting evidence and qualifications. "
+    "Include all stated numeric values, weekdays and negations in each claim's own anchors. "
+    "Keep the original units and numeric notation. Do not invent totals or conversions. "
     "Write no citation numbers or source list in the text. The application adds them. "
     "If only part is supported, give the supported claims and set partial to true. "
     "If no passage addresses any part of the question, return an empty claims array. "
@@ -49,6 +52,8 @@ def _reference(item: dict, sources: list[str]) -> tuple[int, re.Match[str] | Non
         rank = matches[0]
     occurrences = pattern.finditer(sources[rank - 1])
     first = next(occurrences)
+    if cuts_number(first):
+        raise ValueError
     return rank, first if next(occurrences, None) is None else None
 
 
@@ -89,6 +94,7 @@ def render_claims(raw: str, passages: Sequence[Mapping[str, Any]], *, name_sourc
                 rank, match = _reference(item, sources)
                 references[rank].append(match)
                 ranks[rank] = None
+            check_support(text, [item['anchor'] for item in support])
             lines.append(text.strip() + ' ' + ' '.join(f'[{rank}]' for rank in ranks))
         if not lines:
             return ABSTENTION

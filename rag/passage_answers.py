@@ -96,9 +96,14 @@ def citation_label(location: str) -> str:
     return f'Source location: {location or "unavailable"}'
 
 
+def cited_ranks(answer: str) -> set[str]:
+    """Use the same passage markers for displayed sources and evaluation."""
+    return set(re.findall(r'\[([1-9]\d*)\]', answer))
+
+
 def name_cited_sources(answer: str, passages: Sequence[Mapping[str, Any]]) -> str:
     """Append the file and available location for each passage cited in the answer."""
-    cited = set(re.findall(r'\[([1-9]\d*)\]', answer))
+    cited = cited_ranks(answer)
     groups: dict[tuple[str, str], list[str]] = {}
     for rank, passage in enumerate(passages, 1):
         if str(rank) not in cited:

@@ -112,3 +112,23 @@ def test_real_quote_cannot_back_a_changed_detail(text, anchor):
 def test_valid_rewording_retains_its_citation(text, anchor):
     answer = render_claims(reply(claim(text, (1, anchor))), [{'content': anchor}])
     assert answer == text + ' [1]'
+
+
+@pytest.mark.parametrize('content,anchor', [
+    ('Forecast: -12 degrees', '12 degrees'),
+    ('The price is 42.50 euros', 'The price is 42'),
+    ('The fee was 15%', 'fee was 15'),
+])
+def test_anchor_cannot_cut_a_number(content, anchor):
+    with pytest.raises(PassageAnswerError):
+        render_claims(reply(claim(anchor, (1, anchor))), [{'content': content}])
+
+
+def test_claims_cannot_borrow_numbers_from_another_citation():
+    sources = [{'content': 'Old limit: 40.'}, {'content': 'New limit: 65.'}]
+    old = claim('The old limit was 40.', (1, 'Old limit: 40'))
+    new = claim('The new limit is 65.', (2, 'New limit: 65'))
+    assert render_claims(reply(old, new), sources) == 'The old limit was 40. [1]\nThe new limit is 65. [2]'
+    old['text'] = 'The old limit was 65.'
+    with pytest.raises(PassageAnswerError):
+        render_claims(reply(old, new), sources)

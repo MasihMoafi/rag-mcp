@@ -255,8 +255,13 @@ For ordinary cited answers the model returns claims with short supporting
 quotes. The application matches each quote against the passage body before
 adding its number. It can recover a missing or incorrect number from a
 multiword quote found in exactly one passage. Invalid support raises an error.
-This checks where the words occur. Readers still need to judge whether the
-words support the conclusion. Models used for this path must support structured
+The server compares numeric literals and English weekdays against each
+claim's own quotes. It also checks for an added or missing “not” or “never”
+in otherwise identical English text. Keep values in their source form because
+computed values and conversions can fail the check. Readers still need to
+judge whether the evidence supports the conclusion. The optional evaluation
+judge receives only the passages cited in the answer, with their original
+numbers. Models used for this path must support structured
 JSON answers. Explicit passage requests use the separate excerpt format.
 
 PDF page references use file positions. Missing printed page numbers remain unavailable.

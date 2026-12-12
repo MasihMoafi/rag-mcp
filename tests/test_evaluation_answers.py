@@ -127,6 +127,11 @@ def test_judge_sends_numbered_untrusted_passages_and_reads_strict_json(monkeypat
     assert payload['response_format']['json_schema']['strict'] is True
     assert '<passage 1>\nThe meeting is on Friday.\n</passage 1>' in payload['messages'][1]['content']
 
+    judge_answer('When?', 'Friday. [2]', [PASSAGE, {'content': 'The event is on Monday.'}],
+                 {'openrouter_api_key': 'fixture'})
+    evidence = sent[-1]['messages'][1]['content'].split('Evidence:\n')[-1]
+    assert evidence == '<passage 2>\nThe event is on Monday.\n</passage 2>'
+
     def bad(path, payload, **kwargs):
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': '{"claims": "x"}'}}]}
     monkeypatch.setattr(evaluation_answers, '_post', bad)
