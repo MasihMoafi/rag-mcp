@@ -252,41 +252,34 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
             tracing.annotate(embedding_model=result['configuration']['embedding']['model'],
                              model=result['configuration']['retrieval']['answer_model'],
                              reranker_model=result['configuration']['retrieval']['reranker_model'])
-            workspace_store_scope = False
-            if workspace_id and not doc_path:
+            if workspace_id and doc_path:
+                raise RunInputError('provide exactly one of doc_path or workspace_id', 'invalid_scope')
+            if workspace_id:
                 try:
-                    # Snapshot and path must refer to the same immutable generation.
                     snapshot, root, source_paths = store.local_snapshot(workspace_id)
                     canonical_root = root.resolve()
                     source_paths = {str(canonical_root / Path(path).relative_to(root)): source
                                     for path, source in source_paths.items()}
-                    root = canonical_root
-                    if workspace_revision is not None and snapshot['revision'] != workspace_revision:
-                        raise RunInputError('Workspace changed. Sync sources before querying.', 'workspace_conflict')
-                    tracing.annotate(workspace_revision=snapshot['revision'])
-                    if source_ids is not None:
-                        available = {item['id'] for item in snapshot['documents']}
-                        if not source_ids or not set(source_ids).issubset(available):
-                            raise RunInputError('Select available workspace sources before querying.', 'invalid_sources')
-                        selected_files = [path for path, source in source_paths.items() if source['id'] in source_ids]
-                    else:
-                        # An omitted selection means every saved source, including
-                        # the scope Studio sends explicitly for its default view.
-                        selected_files = list(source_paths)
-                    doc_path = str(root)
-                    workspace_store_scope = True
-                    all_sources = len(selected_files) == len(source_paths)
-                    result['workspace_revision'] = snapshot['revision']
-                    workspace_id = ''
-                except RunInputError:
-                    raise
-                except (ValueError, OSError):
-                    pass  # Existing scope validation produces the public typed failure.
+                except (ValueError, OSError) as exc:
+                    raise RunInputError('workspace_id does not name an available local workspace',
+                                        'workspace_unavailable') from exc
+                if workspace_revision is not None and snapshot['revision'] != workspace_revision:
+                    raise RunInputError('Workspace changed. Sync sources before querying.', 'workspace_conflict')
+                tracing.annotate(workspace_revision=snapshot['revision'])
+                selected_files = list(source_paths)
+                if source_ids is not None:
+                    requested = set(source_ids)
+                    if not requested or not requested.issubset(source['id'] for source in source_paths.values()):
+                        raise RunInputError('Select available workspace sources before querying.', 'invalid_sources')
+                    selected_files = [path for path, source in source_paths.items() if source['id'] in requested]
+                doc_path = str(canonical_root)
+                all_sources = len(selected_files) == len(source_paths)
+                result['workspace_revision'] = snapshot['revision']
             response = query_documents(
-                query, doc_path, extensions, workspace_id,
+                query, doc_path, extensions,
                 selected_files=selected_files, all_sources=all_sources,
                 cite_sources=client in ('studio', 'cli', 'mcp'), name_sources=client in ('cli', 'mcp'),
-                retrieval_only=mode == 'retrieve', answer_model=answer_model, workspace_store=workspace_store_scope,
+                retrieval_only=mode == 'retrieve', answer_model=answer_model,
                 source_names={path: source['name'] for path, source in source_paths.items()},
             )
             with tracing.span('public.boundary'):

@@ -32,7 +32,8 @@ def _judgments(workspace_id, batch, labels):
         batch_id = path.name.removesuffix('.labels.json')
         try:
             labeled_batch = labels.batches.get(workspace_id, batch_id)
-            if labeled_batch['workspace_revision'] != batch['workspace_revision']:
+            if (labeled_batch['workspace_revision'] != batch['workspace_revision']
+                    or set(labeled_batch['source_ids']) != set(batch['source_ids'])):
                 continue
             matching_ids = {item['id'] for item in labeled_batch['questions']
                             if questions.get(item['id']) == item['question']}
@@ -48,11 +49,15 @@ def _judgments(workspace_id, batch, labels):
             if item['label'] != 'relevant':
                 continue
             groups = answers.setdefault(item['question_id'], [])
-            group = next((group for group in groups if any(_matches(item, span) for span in group)), None)
-            if group is None:
-                groups.append([item])
-            else:
-                group.append(item)
+            # A new span can connect multiple previously disjoint groups.
+            merged = [item]
+            separate = []
+            for group in groups:
+                if any(_matches(item, span) for span in group):
+                    merged.extend(group)
+                else:
+                    separate.append(group)
+            answers[item['question_id']] = [*separate, merged]
     return answers, judged
 
 

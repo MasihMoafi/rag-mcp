@@ -15,7 +15,6 @@ from rag import tracing
 from rag.engine_runtime import SERVER_SOURCE_SHA256
 from rag.index_lifecycle import workspace_scope
 from rag.settings import embedding_config, retrieval_config
-from rag.workspaces import WorkspaceStore
 
 
 NO_ANSWER_KEY_NOTE = (
@@ -50,10 +49,9 @@ def query_documents(
     query: str,
     doc_path: str = "",
     extensions: list[str] | None = None,
-    workspace_id: str = "",
     *, selected_files: list[str] | None = None, all_sources: bool = False,
     cite_sources: bool = False, name_sources: bool = False, retrieval_only: bool = False,
-    answer_model: str | None = None, workspace_store: bool = False, source_names: Mapping[str, str] | None = None,
+    answer_model: str | None = None, source_names: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Run retrieval and optional answer synthesis within a validated scope."""
     tracing.annotate(server_source_sha256_at_startup=SERVER_SOURCE_SHA256)
@@ -62,25 +60,14 @@ def query_documents(
     if not query:
         return {"error": "query must be a non-empty string"}
 
-    has_path = isinstance(cast(object, doc_path), str) and bool(doc_path.strip())
-    has_workspace = isinstance(cast(object, workspace_id), str) and bool(workspace_id.strip())
-    if has_path == has_workspace:
+    if not isinstance(cast(object, doc_path), str) or not doc_path.strip():
         return {"error": "provide exactly one of doc_path or workspace_id; doc_path must name an explicit supported file or scoped folder"}
-    normalized_doc_path = ''
-    if has_workspace:
-        try:
-            normalized_doc_path = str(WorkspaceStore().resolve(workspace_id.strip()).resolve())
-            tracing.annotate(workspace_id=workspace_id.strip())
-        except (ValueError, OSError):
-            return {"error": "workspace_id does not name an available local workspace"}
     try:
-        if not has_workspace and not workspace_store:
-            normalized_doc_path = document_scope.normalize_path(doc_path)
-        elif workspace_store:
+        if selected_files is not None:
             normalized_doc_path = doc_path
-        if has_workspace or workspace_store:
-            scope = document_scope.validate_scope(Path(normalized_doc_path), None, workspace_store=True)
+            scope = document_scope.validate_scope(Path(doc_path), None, workspace_store=True)
         else:
+            normalized_doc_path = document_scope.normalize_path(doc_path)
             scope = document_scope.validate_scope(Path(normalized_doc_path), extensions)
     except ValueError as error:
         # Scope validation owns these actionable messages; provider errors remain sanitized.
@@ -106,7 +93,7 @@ def query_documents(
             # An index scope must not reuse a full-corpus manifest for a subset.
             fetch_scope = workspace_scope(normalized_doc_path, fetch_doc_path,
                                           complete=all_sources and len(fetch_doc_path) == len(selected_files))
-        if not workspace_store and not has_workspace:
+        else:
             from rag.parsing import OFFICE_EXTENSIONS
             if find_spec('unstructured') is None:
                 paths = fetch_doc_path if isinstance(fetch_doc_path, list) else [fetch_doc_path]
