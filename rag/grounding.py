@@ -1,11 +1,12 @@
 """Bind generated claims to text from the current answer's evidence."""
 
+from collections import defaultdict
 import json
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .passage_answers import ABSTENTION, PassageAnswerError
+from .passage_answers import ABSTENTION, PassageAnswerError, name_cited_sources
 
 INSTRUCTIONS = (
     "Cite supporting passages for every factual claim. Return JSON with a claims array. "
@@ -32,28 +33,44 @@ def claim_format() -> dict:
     return {'type': 'json_schema', 'json_schema': {'name': 'grounded_answer', 'strict': True, 'schema': schema}}
 
 
-def _rank(item: dict, sources: list[str]) -> int:
+def _reference(item: dict, sources: list[str]) -> tuple[int, re.Match[str] | None]:
     if not isinstance(item, dict) or set(item) not in ({'passage', 'anchor'}, {'anchor'}):
         raise ValueError
     rank, anchor = item.get('passage', 0), item['anchor']
     if type(rank) is not int or not isinstance(anchor, str) or not any(c.isalnum() for c in anchor):
         raise ValueError
-    anchor = ' '.join(anchor.split())
-    # Do not match fragments of words or numbers such as "5" in "50".
-    pattern = re.compile(r'(?<!\w)' + re.escape(anchor) + r'(?!\w)')
-    matches = [i for i, body in enumerate(sources, 1) if pattern.search(body)]
-    if rank in matches:
-        return rank
-    # Correct a misnumbered reference only when its text identifies exactly one passage.
-    if len(matches) == 1 and len(anchor.split()) >= 2:
-        return matches[0]
-    raise ValueError
+    # Match wrapped lines, but never a fragment such as "5" in "50".
+    phrase = r'\s+'.join(map(re.escape, anchor.split()))
+    pattern = re.compile(r'(?<!\w)' + phrase + r'(?!\w)')
+    if not 1 <= rank <= len(sources) or not pattern.search(sources[rank - 1]):
+        matches = [i for i, body in enumerate(sources, 1) if pattern.search(body)]
+        if len(matches) != 1 or len(anchor.split()) < 2:
+            raise ValueError
+        rank = matches[0]
+    occurrences = pattern.finditer(sources[rank - 1])
+    first = next(occurrences)
+    return rank, first if next(occurrences, None) is None else None
 
 
-def render_claims(raw: str, passages: Sequence[Mapping[str, Any]]) -> str:
+def _located(passage, matches):
+    """Narrow line ranges only when every quote has a unique position in the passage."""
+    location = re.fullmatch(r'L([1-9]\d*)-L?([1-9]\d*)', str(passage.get('location', '')))
+    if not location or not matches or None in matches:
+        return passage
+    start, end = map(int, location.groups())
+    body = matches[0].string
+    if start + body.count('\n') != end:
+        return passage
+    first = start + body.count('\n', 0, min(m.start() for m in matches))
+    last = start + body.count('\n', 0, max(m.end() for m in matches))
+    return {**passage, 'location': f'L{first}-L{last}' if last > first else f'L{first}'}
+
+
+def render_claims(raw: str, passages: Sequence[Mapping[str, Any]], *, name_sources: bool = False) -> str:
     if raw == ABSTENTION:
         return raw
-    sources = [' '.join(str(p.get('original_content') or p.get('content') or '').split()) for p in passages]
+    sources = [str(p.get('original_content') or p.get('content') or '') for p in passages]
+    references = defaultdict(list)
     try:
         data = json.loads(raw)
         if (not isinstance(data, dict) or set(data) != {'claims', 'partial'}
@@ -67,12 +84,20 @@ def render_claims(raw: str, passages: Sequence[Mapping[str, Any]]) -> str:
             if (not isinstance(text, str) or not text.strip() or re.search(r'\[\d+\]', text)
                     or not isinstance(support, list) or not support):
                 raise ValueError
-            ranks = dict.fromkeys(_rank(item, sources) for item in support)
+            ranks = {}
+            for item in support:
+                rank, match = _reference(item, sources)
+                references[rank].append(match)
+                ranks[rank] = None
             lines.append(text.strip() + ' ' + ' '.join(f'[{rank}]' for rank in ranks))
         if not lines:
             return ABSTENTION
         if data['partial']:
             lines.append('The supplied passages do not answer the rest of the question.')
-        return '\n'.join(lines)
+        answer = '\n'.join(lines)
+        if name_sources:
+            located = [_located(p, references.get(i)) for i, p in enumerate(passages, 1)]
+            return name_cited_sources(answer, located)
+        return answer
     except ValueError as exc:
         raise PassageAnswerError('Could not verify the cited passage text.') from exc

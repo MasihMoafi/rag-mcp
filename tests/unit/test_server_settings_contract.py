@@ -303,18 +303,17 @@ def test_written_answer_cites_original_workspace_file(monkeypatch, tmp_path, cli
     monkeypatch.setattr(fetch, "fetchExternalKnowledge", lambda **kwargs: passages)
     monkeypatch.setattr(fetch, "expand_answer_context", lambda evidence, *args: evidence)
 
-    def synthesize(query, evidence, config):
-        assert config["cite_sources"]
-        assert evidence[0]["name"] == "chapter.md"
-        return "Supported [1]."
-
-    monkeypatch.setattr(openrouter_pipeline, "synthesize_answer", synthesize)
+    monkeypatch.setenv("RAG_MCP_ANSWER_PROVIDER", "openrouter")
+    answer_text = json.dumps({"claims": [{"text": "Supported.", "support": [
+        {"passage": 1, "anchor": "Cedar evidence."}]}], "partial": False})
+    response = {"choices": [{"finish_reason": "stop", "message": {"content": answer_text}}]}
+    monkeypatch.setattr(openrouter_pipeline, "_post", Mock(return_value=response))
     if client == "mcp":
         answer = server.query_knowledge_base("When?", workspace_id="book")
     else:
         answer = public_response(execute_run("When?", workspace_id="book", client=client))
 
-    expected = "Supported [1]."
+    expected = "Supported. [1]"
     if client != "studio":
         expected += "\n\nSources:\nchapter.md:\n  [1] location: L1"
     assert json.loads(answer) == {"result": expected}

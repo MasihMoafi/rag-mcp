@@ -141,7 +141,7 @@ def query_documents(
             answer = value
         else:
             from rag.openrouter_pipeline import synthesize_answer
-            from rag.passage_answers import ABSTENTION, PassageAnswerError, name_cited_sources
+            from rag.passage_answers import ABSTENTION, PassageAnswerError
 
             if value and not retrieval_only:
                 answer_context = retrieval_config()
@@ -173,10 +173,9 @@ def query_documents(
                     query,
                     cast(list[Mapping[str, Any]], value),
                     {**embedding_config(), **retrieval_config(), 'answer_provider': provider, 'cite_sources': cite_sources,
+                     'name_sources': name_sources,
                      **({'answer_model': answer_model} if answer_model is not None else {})},
                 )
-                if name_sources:
-                    answer = name_cited_sources(answer, cast(list[Mapping[str, Any]], value))
             except PassageAnswerError:
                 return {'error': 'RAG answer synthesis returned an invalid or unsupported quote.'}
             except Exception as exc:

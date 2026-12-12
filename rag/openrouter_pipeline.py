@@ -204,7 +204,7 @@ def synthesize_answer(query: str, passages: Sequence[Mapping[str, Any]], config:
         tracing.annotate(skipped_reason='no_passages')
         return ABSTENTION
     from .passage_answers import (requests_passages, requests_references, selection_limits, selection_format,
-                                  render_selections)
+                                  render_selections, name_cited_sources)
     source_details = requests_references(query)
     passage_selection = requests_passages(query)
     grounded = bool(config.get("cite_sources")) and not passage_selection
@@ -314,7 +314,9 @@ def synthesize_answer(query: str, passages: Sequence[Mapping[str, Any]], config:
     if passage_selection:
         answer = render_selections(answer, passages, evidence, cite_sources=bool(config.get('cite_sources')),
                                    max_passages=max_passages, max_anchor_words=max_anchor_words)
+        if config.get('name_sources'):
+            answer = name_cited_sources(answer, passages)
     elif grounded:
-        answer = grounding.render_claims(answer, passages)
+        answer = grounding.render_claims(answer, passages, name_sources=bool(config.get('name_sources')))
     tracing.content('answer', answer)
     return answer

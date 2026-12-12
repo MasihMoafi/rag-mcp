@@ -12,6 +12,7 @@ with tempfile.TemporaryDirectory(prefix='rag-package-smoke-') as temp:
     root = Path(temp)
     os.environ.update(RAG_MCP_CONFIG=str(root / 'config.json'),
                       RAG_MCP_DATA_DIR=str(root / 'indexes'),
+                      RAG_MCP_WORKSPACE_DIR=str(root / 'workspaces'),
                       RAG_MCP_TRACE_DIR=str(root / 'traces'),
                       RAG_MCP_EMBED_PROVIDER='none', RAG_MCP_RERANKER_TYPE='openrouter',
                       RAG_MCP_CONTEXTUAL_RETRIEVAL='off', OPENROUTER_API_KEY='fixture',
@@ -40,12 +41,15 @@ with tempfile.TemporaryDirectory(prefix='rag-package-smoke-') as temp:
             value = {'results': [{'index': i, 'relevance_score': 1.0} for i in range(len(payload['documents']))]}
         else:
             assert 'Meeting: Friday.' in payload['messages'][-1]['content']
-            value = {'choices': [{'finish_reason': 'stop', 'message': {'content': 'Friday.'}}]}
+            answer = json.dumps({'claims': [{'text': 'Friday.', 'support': [
+                {'passage': 1, 'anchor': 'Meeting: Friday.'}]}], 'partial': False})
+            value = {'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]}
         return io.BytesIO(json.dumps(value).encode())
     openrouter_pipeline.urllib.request.urlopen = provider
     source = root / 'fixture.txt'
     source.write_text('Meeting: Friday.')
-    assert json.loads(server.query_knowledge_base('Meeting', str(source))) == {'result': 'Friday.'}
+    assert json.loads(server.query_knowledge_base('Meeting', str(source))) == {
+        'result': 'Friday. [1]\n\nSources:\nfixture.txt:\n  [1] location: L1'}
     assert len(calls) == 2
     assert len(list((root / 'traces').glob('trace-*.json'))) == 1
     print(json.dumps({'installed_server': server.__file__, 'cli_help': 'passed',

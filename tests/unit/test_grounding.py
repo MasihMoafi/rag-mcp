@@ -77,3 +77,12 @@ def test_weak_cluster_screen_is_model_specific(model, scores, count):
                                reranker=SimpleNamespace(model_name=model, predict=lambda pairs: scores))
     docs = [{'content': str(i)} for i in range(len(scores))]
     assert rerank_documents(pipeline, docs, 'query', 5) == docs[:count]
+
+
+def test_whole_document_points_to_wrapped_quote_and_keeps_repeated_text_ambiguous():
+    passage = {'name': 'terms.md', 'location': 'L10-L14',
+               'original_content': 'Opening\nTerms\nPay within\nten days.\nTerms'}
+    raw = reply(claim('Ten days.', (1, 'Pay within ten days')))
+    assert render_claims(raw, [passage], name_sources=True).endswith('location: L12-L13')
+    repeated = reply(claim('Terms.', (1, 'Terms')))
+    assert render_claims(repeated, [passage], name_sources=True).endswith('location: L10-L14')
