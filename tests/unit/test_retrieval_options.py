@@ -72,3 +72,4 @@ def test_english_questions_do_not_match_only_on_auxiliaries(tmp_path):
     assert ids("long") == {"noise"}
     assert ids('"long shift"') == {"noise"}
     assert ids("has?") == {"noise"}
+    assert ids("How long?") == {"noise"}

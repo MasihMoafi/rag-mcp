@@ -51,15 +51,25 @@ a benchmark.
 
 ## Workspace search on this repository
 
-Run `python evals/code-retrieval/workspace.py` with the project dependencies
-installed. The semantic relevance workflow runs this comparison on a remote
-worker. It uses temporary indexes and downloads a FastEmbed model. It needs
-no provider key.
+Run on a remote worker with the project dependencies installed. No provider
+key is needed. Each profile creates a temporary index and starts a fresh
+server. The semantic relevance workflow checks keyword and hybrid search
+on both scopes. Work branch pushes also compare five balanced candidates
+and a local MiniLM reranker with twelve candidates.
 
-Each mode searches the same 14 files through a fresh server. The report
-shows where the expected text first appears among five passages for seven
-questions. It reports the unrelated question separately. A wording change
-in a source can count as a miss, so inspect the returned files before
-attributing a change to ranking. The first search includes indexing.
-The warm median covers the remaining seven calls, including the unrelated
-question. These timings describe one run on a small corpus.
+```bash
+python evals/code-retrieval/workspace.py keyword hybrid short long fusion balanced5 rerank12 rerank40
+python evals/code-retrieval/workspace.py --validation keyword hybrid balanced5 rerank12
+```
+
+The project scope asks ten answerable and three unrelated questions about
+14 files. The validation scope mixes six different source files with six
+everyday guides and three short policies. It has 15 answerable and nine
+unrelated questions. Its guides reuse the existing FastEmbed evaluation,
+so these results are a regression check on mixed material.
+
+The report counts the expected text in the first passage and anywhere in
+the first five. Inspect misses after edits to the source files. For unrelated
+questions only an empty result counts as correct. The first call includes
+indexing. The warm median covers all later calls. Timing varies by runner.
+The measurements cover retrieval only and do not predict hosted model quality.

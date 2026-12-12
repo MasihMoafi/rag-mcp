@@ -28,9 +28,10 @@ def prose_keyword_query(text: str) -> str:
                 .filter(Filter.stopword("english")).build())
     words = analyzer.analyze(text)
     if text.endswith("?"):
-        if words[:2] == ["how", "long"]:
-            words = words[2:] or words
-        terms = [word for word in words if word not in _QUESTION_WORDS]
+        # Keep the original terms when the entire question would disappear.
+        quantity = len(words) >= 2 and words[0] == "how" and words[1] in {"long", "many", "much", "often", "far"}
+        start = 2 if quantity else 0
+        terms = [word for word in words[start:] if word not in _QUESTION_WORDS]
         if terms:
             return " ".join(terms)
     return " ".join(words) or text

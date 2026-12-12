@@ -44,6 +44,7 @@ PROFILES = {
     'hybrid': {},
     'short': dict(CHUNK_SIZE=400, CHUNK_OVERLAP=60),
     'long': dict(CHUNK_SIZE=1400, CHUNK_OVERLAP=200),
+    'balanced5': dict(CANDIDATE_K=5),
     'fusion': dict(RRF_K=5),
     'rerank12': dict(**RERANK, CANDIDATE_K=12),
     'rerank40': dict(**RERANK, CANDIDATE_K=40),
@@ -86,8 +87,12 @@ def measure(root, corpus, profile, cases):
             if PROFILES[profile].get('RERANKER_TYPE') == 'fastembed' and hits:
                 trace = json.loads((root / 'traces' / f"trace-{result['run_id']}.json").read_text())
                 spans = [s for s in trace['spans'] if s['operation'] == 'selection.rerank']
-                assert spans and spans[-1]['status'] == 'success', spans
-                print(profile, name, 'best score:', spans[-1]['attributes']['ranked'][0]['score'])
+                span = spans[-1]
+                if span['status'] == 'skipped':
+                    assert len(hits) == 1 and span['attributes']['skipped_reason'] == 'too_few_candidates', span
+                else:
+                    assert span['status'] == 'success', span
+                    print(profile, name, 'best score:', span['attributes']['ranked'][0]['score'])
             if expected is None:
                 negatives.append(len(hits))
                 print(profile, name, 'passages:', len(hits))
@@ -97,7 +102,8 @@ def measure(root, corpus, profile, cases):
             ranks.append(rank)
         server.stdin.close()
         assert server.wait(timeout=30) == 0
-    print(corpus.name, profile, 'empty:', negatives.count(0), 'of', len(negatives), 'questions:', len(ranks), 'first:', ranks.count(1), 'top five:', sum(map(bool, ranks)),
+    print(corpus.name, profile, 'empty:', negatives.count(0), 'of', len(negatives),
+          'questions:', len(ranks), 'first:', ranks.count(1), 'top five:', sum(map(bool, ranks)),
           'first search incl. indexing (s):', round(times[0], 3), 'warm median (s):', round(statistics.median(times[1:]), 3))
 
 
@@ -111,12 +117,14 @@ def project_corpus(corpus):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--validation', action='store_true')
-    parser.add_argument('profiles', nargs='+', choices=PROFILES)
+    parser.add_argument('profiles', nargs='*', metavar='PROFILE', help=', '.join(PROFILES))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         corpus = root / ('validation' if args.validation else 'project')
         corpus.mkdir()
         cases = validation_corpus(corpus) if args.validation else project_corpus(corpus)
-        for profile in args.profiles:
+        for profile in args.profiles or ('keyword', 'hybrid'):
+            if profile not in PROFILES:
+                parser.error(f'unknown profile: {profile}')
             measure(root / profile, corpus, profile, cases)
