@@ -132,3 +132,45 @@ def test_claims_cannot_borrow_numbers_from_another_citation():
     old['text'] = 'The old limit was 65.'
     with pytest.raises(PassageAnswerError):
         render_claims(reply(old, new), sources)
+
+
+def overlapping_sources():
+    text = 'Context.\nThe renewal period ends Friday.\nDetails.'
+    start = text.index('The')
+    end = text.index('\nDetails')
+    return [
+        {'file_path': 'a/terms.txt', 'content': text[:end], 'location': 'L1-L2',
+         'start_offset': 0, 'end_offset': end},
+        {'file_path': 'a/terms.txt', 'content': text[start:], 'location': 'L2-L3',
+         'start_offset': start, 'end_offset': len(text)},
+    ]
+
+
+@pytest.mark.parametrize('provided,expected', [(None, 1), (99, 1), (2, 2)])
+def test_overlapping_windows_can_identify_one_source_occurrence(provided, expected):
+    support = {'anchor': 'renewal period ends Friday'}
+    if provided is not None:
+        support['passage'] = provided
+    raw = reply({'text': 'Friday.', 'support': [support]})
+    answer = render_claims(raw, overlapping_sources(), name_sources=True)
+    assert answer == f'Friday. [{expected}]\n\nSources:\nterms.txt:\n  [{expected}] location: L2'
+
+
+@pytest.mark.parametrize('change', ['same_name', 'different_position', 'no_offsets', 'repeated', 'bad_span'])
+def test_overlap_recovery_requires_proof_of_one_occurrence(change):
+    passages = overlapping_sources()
+    second = passages[1]
+    if change == 'same_name':
+        second['file_path'] = 'b/terms.txt'
+    elif change == 'different_position':
+        second['start_offset'] += 100
+        second['end_offset'] += 100
+    elif change == 'no_offsets':
+        del second['start_offset']
+    elif change == 'repeated':
+        second['content'] += ' The renewal period ends Friday.'
+        second['end_offset'] = second['start_offset'] + len(second['content'])
+    else:
+        second['end_offset'] += 1
+    with pytest.raises(PassageAnswerError):
+        render_claims(reply(claim('Friday.', (99, 'renewal period ends Friday'))), passages)
