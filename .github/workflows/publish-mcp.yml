@@ -32,10 +32,26 @@ jobs:
             --fail --silent --show-error "https://pypi.org/pypi/${package}/${version}/json" > /dev/null
           echo "${package} ${version} is on PyPI"
 
+      - name: Check the published version before retrying
+        id: registry
+        run: |
+          name=$(jq -r '.name | @uri' server.json)
+          version=$(jq -r '.version | @uri' server.json)
+          url="https://registry.modelcontextprotocol.io/v0.1/servers/$name/versions/$version"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          code=$(curl -sS -o "$RUNNER_TEMP/entry.json" -w '%{http_code}' "$url")
+          case "$code" in
+            404) echo "missing=true" >> "$GITHUB_OUTPUT" ;;
+            200) echo "Version exists. Checking its package details." ;;
+            *) echo "Registry returned $code" >&2; exit 1 ;;
+          esac
+
       - name: Install cosign
+        if: steps.registry.outputs.missing == 'true'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Download and verify mcp-publisher
+        if: steps.registry.outputs.missing == 'true'
         run: |
           set -euo pipefail
           os="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -53,7 +69,18 @@ jobs:
           rm -f "$archive" "$archive.sigstore.json"
 
       - name: Authenticate to the MCP Registry
+        if: steps.registry.outputs.missing == 'true'
         run: ./mcp-publisher login github-oidc
 
       - name: Publish server.json
+        if: steps.registry.outputs.missing == 'true'
         run: ./mcp-publisher publish
+
+      - name: Verify the public registry entry
+        env:
+          ENTRY_URL: ${{ steps.registry.outputs.url }}
+        run: |
+          curl -fsS --retry 8 --retry-delay 5 --retry-all-errors --max-time 15 "$ENTRY_URL" |
+            jq -e --slurpfile expected server.json '
+              def identity: [.name, .version, [.packages[] | [.registryType, .identifier, .version]]];
+              (.server | identity) == ($expected[0] | identity)'
