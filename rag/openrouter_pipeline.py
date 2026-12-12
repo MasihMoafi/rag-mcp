@@ -112,8 +112,6 @@ def _post(path: str, payload: Mapping[str, Any], *, key: str, timeout: float,
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/MasihMoafi/rag-mcp",
-            "X-Title": "rag-mcp",
         },
     )
     delays = iter(retry_delays)
