@@ -1,5 +1,6 @@
 """Measure passage retrieval through a persistent MCP server on public project files."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from validation import validation_corpus
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = {
@@ -47,7 +50,7 @@ PROFILES = {
 }
 
 
-def measure(root, corpus, profile):
+def measure(root, corpus, profile, cases):
     env = {key: value for key, value in os.environ.items() if not key.startswith('RAG_MCP_')}
     env.update(RAG_MCP_CONFIG=str(root / 'config.json'), RAG_MCP_DATA_DIR=str(root / 'index'),
                RAG_MCP_WORKSPACE_DIR=str(root / 'workspaces'), RAG_MCP_TRACE_DIR=str(root / 'traces'),
@@ -59,8 +62,8 @@ def measure(root, corpus, profile):
                 ('tools/call', {'name': 'add_workspace_sources', 'arguments': {
                     'workspace_id': 'sample', 'path': str(corpus), 'revision': None}})]
     requests.extend(('tools/call', {'name': 'search_workspace', 'arguments': {
-        'workspace_id': 'sample', 'query': query, 'include_content': True}}) for _, query, _ in CASES)
-    ranks, times = [], []
+        'workspace_id': 'sample', 'query': query, 'include_content': True}}) for _, query, _ in cases)
+    ranks, times, negatives = [], [], []
     with subprocess.Popen([sys.executable, '-m', 'rag.cli', 'mcp'], cwd=ROOT, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
         for i, (method, params) in enumerate(requests):
@@ -75,30 +78,45 @@ def measure(root, corpus, profile):
             if 'error' in result:
                 raise RuntimeError(result['error'])
             if i == 1:
-                assert result['document_count'] == sum(map(len, FILES.values()))
+                assert result['document_count'] == len(list(corpus.iterdir()))
                 continue
-            name, _, expected = CASES[i - 2]
+            name, _, expected = cases[i - 2]
             hits = result['passages'][:5]
             times.append(elapsed)
+            if PROFILES[profile].get('RERANKER_TYPE') == 'fastembed' and hits:
+                trace = json.loads((root / 'traces' / f"trace-{result['run_id']}.json").read_text())
+                spans = [s for s in trace['spans'] if s['operation'] == 'selection.rerank']
+                assert spans and spans[-1]['status'] == 'success', spans
+                print(profile, name, 'best score:', spans[-1]['attributes']['ranked'][0]['score'])
             if expected is None:
+                negatives.append(len(hits))
                 print(profile, name, 'passages:', len(hits))
                 continue
-            rank = next((p['rank'] for p in hits if expected in ' '.join(p['content'].split())), None)
+            rank = next((p['rank'] for p in hits if expected.casefold() in ' '.join(p['content'].split()).casefold()), None)
             print(profile, name, 'rank:', rank, 'files:', [p['name'] for p in hits])
             ranks.append(rank)
         server.stdin.close()
         assert server.wait(timeout=30) == 0
-    print(profile, 'questions:', len(ranks), 'first:', ranks.count(1), 'top five:', sum(map(bool, ranks)),
+    print(corpus.name, profile, 'empty:', negatives.count(0), 'of', len(negatives), 'questions:', len(ranks), 'first:', ranks.count(1), 'top five:', sum(map(bool, ranks)),
           'first search incl. indexing (s):', round(times[0], 3), 'warm median (s):', round(statistics.median(times[1:]), 3))
 
 
+def project_corpus(corpus):
+    for folder, stems in FILES.items():
+        for stem in stems:
+            shutil.copy(ROOT / folder / (stem + ('.md' if folder == 'docs' else '.py')), corpus)
+    return CASES
+
+
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--validation', action='store_true')
+    parser.add_argument('profiles', nargs='+', choices=PROFILES)
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        corpus = root / 'corpus'
+        corpus = root / ('validation' if args.validation else 'project')
         corpus.mkdir()
-        for folder, stems in FILES.items():
-            for stem in stems:
-                shutil.copy(ROOT / folder / (stem + ('.md' if folder == 'docs' else '.py')), corpus)
-        for profile in sys.argv[1:] or ('keyword', 'hybrid'):
-            measure(root / profile, corpus, profile)
+        cases = validation_corpus(corpus) if args.validation else project_corpus(corpus)
+        for profile in args.profiles:
+            measure(root / profile, corpus, profile, cases)
