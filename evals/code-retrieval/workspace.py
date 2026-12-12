@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 
-from validation import validation_corpus
+from validation import transfer_corpus, validation_corpus
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = {
@@ -122,14 +122,17 @@ def project_corpus(corpus):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--validation', action='store_true')
+    scopes = parser.add_mutually_exclusive_group()
+    scopes.add_argument('--validation', action='store_true')
+    scopes.add_argument('--transfer', action='store_true')
     parser.add_argument('profiles', nargs='*', metavar='PROFILE', help=', '.join(PROFILES))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        corpus = root / ('validation' if args.validation else 'project')
+        build = transfer_corpus if args.transfer else validation_corpus if args.validation else project_corpus
+        corpus = root / build.__name__.removesuffix('_corpus')
         corpus.mkdir()
-        cases = validation_corpus(corpus) if args.validation else project_corpus(corpus)
+        cases = build(corpus)
         for profile in args.profiles or ('keyword', 'hybrid'):
             if profile not in PROFILES:
                 parser.error(f'unknown profile: {profile}')

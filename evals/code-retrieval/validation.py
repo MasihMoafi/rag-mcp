@@ -37,3 +37,34 @@ def validation_corpus(corpus):
         ('rail', 'When does the last train depart for Lisbon?', None),
     ])
     return cases
+
+
+def transfer_corpus(corpus):
+    """Plain-language requests mixed with unfamiliar source files and shared vocabulary."""
+    for stem in ('settings', 'index_config', 'fetch', 'reranking', 'parsers/text'):
+        shutil.copy(ROOT / 'rag' / f'{stem}.py', corpus)
+    examples = [
+        ('How late can a visitor arrive?', 'Guest admission ends at half past four, even on weekends.'),
+        ('Can I get my money back for unused tickets?', 'Refunds for unredeemed passes require the purchase receipt.'),
+        ('Where can I lock up my bike?', 'Cycle parking is beside the south entrance.'),
+        ('What happens to parcels nobody collects?', 'Unclaimed packages go back to the sender after ten days.'),
+        ('Who is in charge of restoring backups?', 'The continuity team owns recovery from archived snapshots.'),
+        ('What if my train is delayed?', 'Late rail arrivals may exchange a seat reservation at the station.'),
+        ('When does a temporary login stop working?', 'Guest credentials expire at midnight on Friday.'),
+        ('How many times can I change my booking?', 'Each reservation permits two amendments without a fee.'),
+    ]
+    cases = []
+    for i, (query, passage) in enumerate(examples):
+        (corpus / f'note{i}.txt').write_text(passage)
+        cases.append((f'note{i}', query, passage))
+    cases.extend([
+        ('config', 'Where is RAG_MCP_CHUNK_OVERLAP set?', 'RAG_MCP_CHUNK_OVERLAP'),
+        ('weight', 'What weights does rank fusion use?', 'ensemble_weights'),
+        ('glacier', 'How quickly do glaciers move?', None),
+        ('books', 'When is the annual book fair?', None),
+        ('fruit', 'How can I remove stains from blueberries?', None),
+        ('poetry', 'Poetic meter in ancient Greek drama', None),
+        ('clouds', 'What type of clouds produce hail?', None),
+        ('nonsense', 'trazzle flomquat', None),
+    ])
+    return cases
