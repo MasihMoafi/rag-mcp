@@ -3,10 +3,12 @@ name: Release packages
 on:
   workflow_dispatch:
     inputs:
-      retry_npm:
-        description: Publish the latest verified GitHub package already available on PyPI
+      check_latest:
+        description: Test the exact files from the latest public GitHub release
         type: boolean
         default: false
+  repository_dispatch:
+    types: [publish-existing-npm]
   push:
     tags: ['v*']
 
@@ -27,6 +29,8 @@ jobs:
     uses: ./.github/workflows/semantic-relevance.yml
 
   build:
+    outputs:
+      version: ${{ steps.published.outputs.version }}
     if: github.event_name == 'workflow_dispatch' || vars.PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -41,7 +45,26 @@ jobs:
           node-version: '24'
       - name: Install build tools
         run: python -m pip install build twine
+      - name: Verify the stable release against PyPI
+        id: published
+        if: inputs.check_latest || github.event_name == 'repository_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          v="${tag#v}"
+          mkdir dist
+          gh release download "$tag" -D dist -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p '*.whl' -p '*.tar.gz' -p '*.tgz'
+          python scripts/check_release_artifacts.py dist "$tag"
+          cd dist
+          sha256sum --strict -c SHA256SUMS
+          curl -fsS "https://pypi.org/pypi/ragmcp-cli/$v/json" |
+            jq -er '.urls[] | .digests.sha256 + "  " + .filename' | sha256sum --strict -c -
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Build and check release artifacts
+        if: "!inputs.check_latest && github.event_name != 'repository_dispatch'"
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
@@ -101,7 +124,7 @@ jobs:
           env -u PYTHONPATH bash "$GITHUB_WORKSPACE/tests/install/smoke.sh"
 
   publish-pypi:
-    if: github.event_name == 'push' && vars.PUBLISH_ENABLED == 'true'
+    if: (github.event_name == 'push' || github.event_name == 'repository_dispatch') && vars.PUBLISH_ENABLED == 'true'
     needs: [build, quality, installed-artifact, relevance]
     runs-on: ubuntu-latest
     environment: pypi
@@ -119,47 +142,14 @@ jobs:
           mkdir python
           mv *.whl *.tar.gz python/
       - uses: pypa/gh-action-pypi-publish@release/v1
+        if: github.event_name == 'push'
         with:
           packages-dir: dist/python/
           skip-existing: true
 
-  released-package:
-    if: github.event_name == 'workflow_dispatch' && inputs.retry_npm
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.check.outputs.version }}
-    steps:
-      - name: Match the published Python files and npm archive to the same stable release
-        id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
-          v="${tag#v}"
-          mkdir published
-          cd published
-          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p '*.whl' -p '*.tar.gz' -p '*.tgz'
-          sha256sum --strict -c SHA256SUMS
-          curl -fsS "https://pypi.org/pypi/ragmcp-cli/$v/json" |
-            jq -er '.urls[] | .digests.sha256 + "  " + .filename' | sha256sum --strict -c -
-          tar -xOf "ragmcp-cli-$v.tgz" package/package.json |
-            jq -e --arg v "$v" '.name == "ragmcp-cli" and .version == $v'
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: published-artifacts
-          path: published/*
-          if-no-files-found: error
-
   publish-npm:
-    needs: [build, quality, relevance, installed-artifact, publish-pypi, released-package]
-    if: >-
-      ${{ !cancelled() && needs.build.result == 'success' && needs.quality.result == 'success' &&
-          needs.relevance.result == 'success' && needs.installed-artifact.result == 'success' &&
-          (needs.publish-pypi.result == 'success' ||
-           (github.ref == 'refs/heads/main' && inputs.retry_npm && needs.released-package.result == 'success')) }}
+    if: (github.event_name == 'push' || github.event_name == 'repository_dispatch') && vars.PUBLISH_ENABLED == 'true'
+    needs: [build, publish-pypi]
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -172,11 +162,11 @@ jobs:
       - run: npm install -g npm@11.13.0
       - uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.retry_npm && 'published-artifacts' || 'release-artifacts' }}
+          name: release-artifacts
           path: dist
       - name: Verify hashes and publish launcher
         env:
-          PUBLISHED_VERSION: ${{ needs.released-package.outputs.version }}
+          PUBLISHED_VERSION: ${{ needs.build.outputs.version }}
         run: |
           cd dist
           sha256sum -c SHA256SUMS
