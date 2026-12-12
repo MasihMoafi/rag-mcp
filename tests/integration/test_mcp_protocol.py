@@ -233,3 +233,38 @@ def test_broken_snapshot_cannot_search_outside_selection(environ):
                                     source_ids=['selected'], include_content=True))
     assert 'Private Cedar Lantern' not in json.dumps(reply)
     assert json.loads(reply['result']['content'][0]['text'])['code'] == 'workspace_unavailable'
+
+
+def test_pyserini_document_run_through_stdio(environ, tmp_path):
+    corpus = tmp_path / 'corpus.jsonl'
+    corpus.write_text('{"id":"D1","contents":"Cedar Lantern opens Friday."}\n'
+                      '{"id":"D2","contents":"Telescope maintenance schedule."}\n')
+    topics = tmp_path / 'topics.tsv'
+    topics.write_text('q1\tCedar\nq2\ttelescope\nq3\tzebra\n')
+    command = [sys.executable, '-m', 'rag.trec']
+    imported = subprocess.run([*command, 'import', 'demo', str(corpus), str(topics)], env=environ,
+                              cwd=tmp_path, check=True, capture_output=True, text=True, timeout=15)
+    revisions = json.loads(imported.stdout)
+    reply, = exchange(environ, call(1, 'run_evaluation', **revisions))
+    batch = json.loads(reply['result']['content'][0]['text'])
+    assert batch['status'] == 'success', batch
+    batch_id = batch['batch_id']
+    export = call(2, 'get_evaluation_runs', workspace_id='demo', batch_id=batch_id, format='trec')
+    reply, = exchange(environ, export)
+    result = json.loads(reply['result']['content'][0]['text'])
+    assert result == {'batch_id': batch_id, 'run': 'q1 Q0 D1 1 1 rag-mcp\nq2 Q0 D2 1 1 rag-mcp\n',
+                      'empty_queries': ['q3']}
+    run = subprocess.run([*command, 'export', 'demo', batch_id], cwd=tmp_path, env=environ,
+                         capture_output=True, text=True, check=True, timeout=15)
+    assert run.stdout == result['run']
+    if jar := os.environ.get('PYSERINI_EVAL_JAR'):
+        (tmp_path / 'run.txt').write_text(run.stdout)
+        (tmp_path / 'qrels.txt').write_text('q1 0 D1 1\nq2 0 D2 1\nq3 0 D1 1\n')
+        score = subprocess.run(['java', '-cp', jar, 'trec_eval', '-c', '-m', 'ndcg_cut.10',
+                                'qrels.txt', 'run.txt'], cwd=tmp_path, env=environ,
+                               capture_output=True, text=True, check=True, timeout=30)
+        assert score.stdout.split()[-3:] == ['ndcg_cut_10', 'all', '0.6667'], score
+    results = Path(environ['RAG_MCP_TRACE_DIR']) / 'results'
+    (results / (batch['rows'][0]['run_id'] + '.json')).unlink()
+    reply, = exchange(environ, export)
+    assert 'error' in json.loads(reply['result']['content'][0]['text'])

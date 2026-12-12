@@ -1,0 +1,35 @@
+name: Pyserini compatibility
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'rag/trec.py'
+      - '.github/workflows/pyserini.yml'
+permissions:
+  contents: read
+jobs:
+  document-ranking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: '0.8.22'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: uv sync --frozen --python 3.13 --group dev
+      - name: Check document rankings with the evaluator bundled in Pyserini
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 https://files.pythonhosted.org/packages/1a/96/8e672460de0e382175cc7e6ece7a15476b3627d2418e85fe17e8e87ae39c/pyserini-2.5.0.tar.gz -o pyserini.tar.gz
+          echo 'cb378fb7996927b280e9c3affc08fdf35d0556aaf3da59319aa2f7d786c6de8b  pyserini.tar.gz' | sha256sum -c
+          tar -xzf pyserini.tar.gz --wildcards '*/pyserini/resources/jars/*.jar'
+          export PYSERINI_EVAL_JAR=$(realpath */pyserini/resources/jars/*.jar)
+          test -f "$PYSERINI_EVAL_JAR"
+          cd "$GITHUB_WORKSPACE"
+          .venv/bin/python -m pytest -q tests/integration/test_mcp_protocol.py::test_pyserini_document_run_through_stdio

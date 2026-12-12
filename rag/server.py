@@ -27,6 +27,7 @@ from rag.engine_runtime import SERVER_SOURCE_SHA256  # noqa: E402
 from rag.settings import embedding_config  # noqa: E402
 from rag import settings as user_settings  # noqa: E402
 from rag.answer_contract import decode_public_answer  # noqa: E402
+from rag.evaluation_sets import MAX_QUESTIONS  # noqa: E402
 from rag.mcp_stdio import RequestQueue, protocol_writer  # noqa: E402
 from rag.workspaces import WorkspaceStore  # noqa: E402
 
@@ -114,6 +115,7 @@ class _GetEvaluationRunsArgumentsRequired(TypedDict):
 
 class _GetEvaluationRunsArguments(_GetEvaluationRunsArgumentsRequired, total=False):
     batch_id: str
+    format: str
     limit: int
     offset: int
 
@@ -392,7 +394,7 @@ _EVALUATIONS_SET_TOOL: dict[str, Any] = {
     "description": "Replace a shared workspace evaluation question set using its current revision. Rejects stale edits.",
     "inputSchema": {"type": "object", "properties": {
         "workspace_id": {"type": "string"}, "revision": {"type": ["string", "null"]},
-        "questions": {"type": "array", "maxItems": 200, "items": {"type": "object", "properties": {
+        "questions": {"type": "array", "maxItems": MAX_QUESTIONS, "items": {"type": "object", "properties": {
             "id": {"type": "string"}, "question": {"type": "string"}},
             "required": ["id", "question"], "additionalProperties": False}}},
         "required": ["workspace_id", "revision", "questions"], "additionalProperties": False},
@@ -412,9 +414,10 @@ _EVALUATION_RUN_TOOL: dict[str, Any] = {
 }
 _EVALUATION_RUNS_GET_TOOL: dict[str, Any] = {
     'name': 'get_evaluation_runs',
-    'description': 'List saved evaluation batches, or read one batch by ID. Includes question snapshots and per-question trace IDs, without private passages.',
+    'description': 'List saved evaluation batches, or read one batch by ID. Use format=trec with a batch_id for ranked document IDs compatible with Pyserini. No passage text.',
     'inputSchema': {'type': 'object', 'properties': {
         'workspace_id': {'type': 'string'}, 'batch_id': {'type': 'string'},
+        'format': {'type': 'string', 'enum': ['trec']},
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100},
         'offset': {'type': 'integer', 'minimum': 0, 'maximum': 10000}},
         'required': ['workspace_id'], 'additionalProperties': False},
@@ -888,10 +891,17 @@ def _handle_tool_call(request_id: Any, params: dict[str, Any], cancelled: Event 
                             question_revision=run_args.get('question_revision'), workspace_revision=run_args.get('workspace_revision'), client='mcp', cancelled=cancelled)
                 else:
                     runs_args = cast(_GetEvaluationRunsArguments, arguments)
-                    batches = EvaluationRunStore()
                     batch_id = runs_args.get('batch_id')
-                    value = batches.get(runs_args['workspace_id'], batch_id) if batch_id else batches.list(
-                        runs_args['workspace_id'], limit=runs_args.get('limit', 20), offset=runs_args.get('offset', 0))
+                    if runs_args.get('format') == 'trec':
+                        from rag.trec import export_run
+                        if not batch_id or 'limit' in runs_args or 'offset' in runs_args:
+                            raise ValueError('TREC export requires a batch_id and no pagination.')
+                        value = export_run(runs_args['workspace_id'], batch_id)
+                    elif batch_id:
+                        value = EvaluationRunStore().get(runs_args['workspace_id'], batch_id)
+                    else:
+                        value = EvaluationRunStore().list(runs_args['workspace_id'], limit=runs_args.get('limit', 20),
+                                                          offset=runs_args.get('offset', 0))
                 output = json.dumps(value, ensure_ascii=False)
             except Timeout:
                 output = json.dumps({'error': 'Another evaluation is running. Read its saved progress and retry after it finishes.'})

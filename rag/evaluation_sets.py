@@ -14,6 +14,9 @@ from rag.workspaces import WorkspaceConflict, WorkspaceStore
 from utils.persistence import write_json_atomic
 
 
+MAX_QUESTIONS = 200
+
+
 class EvaluationSetStore:
     def __init__(self, workspaces: WorkspaceStore | None = None):
         self.workspaces = workspaces or WorkspaceStore()
@@ -39,16 +42,16 @@ class EvaluationSetStore:
                 or not isinstance(value.get('questions'), list):
             raise OSError('Evaluation set is invalid.')
         try:
-            if self._normalize(value['questions']) != value['questions']:
+            if self.normalize(value['questions']) != value['questions']:
                 raise OSError('Evaluation set is invalid.')
         except ValueError as error:
             raise OSError('Evaluation set is invalid.') from error
         return value
 
     @staticmethod
-    def _normalize(questions: list[dict]) -> list[dict]:
-        if not isinstance(questions, list) or len(questions) > 200:
-            raise ValueError('Evaluation set must contain at most 200 questions.')
+    def normalize(questions: list[dict]) -> list[dict]:
+        if not isinstance(questions, list) or len(questions) > MAX_QUESTIONS:
+            raise ValueError(f'Evaluation set must contain at most {MAX_QUESTIONS} questions.')
         seen = set()
         normalized = []
         for item in questions:
@@ -63,21 +66,25 @@ class EvaluationSetStore:
             seen.add(identifier)
         return normalized
 
+    @staticmethod
+    def prepare(workspace_id: str, questions: list[dict]) -> dict[str, Any]:
+        value = {'schema_version': 1, 'workspace_id': workspace_id,
+                 'revision': secrets.token_hex(16), 'questions': EvaluationSetStore.normalize(questions)}
+        if len(json.dumps(value, indent=2).encode()) > 1024 * 1024:
+            raise ValueError('Evaluation question set exceeds the 1 MiB storage limit.')
+        return value
+
     def replace(self, workspace_id: str, questions: list[dict[str, Any]], *, expected_revision: str | None) -> dict[str, Any]:
         self.workspaces.validate_id(workspace_id)
         if expected_revision is not None and (not isinstance(expected_revision, str) or len(expected_revision) > 100):
             raise ValueError('Invalid evaluation set revision.')
-        normalized = self._normalize(questions)
+        value = self.prepare(workspace_id, questions)
         with self.workspaces._lock():
             current = self.get(workspace_id)
             if current['revision'] != expected_revision:
                 raise WorkspaceConflict('Evaluation set changed in another client.')
-            if current['revision'] is not None and current['questions'] == normalized:
+            if current['revision'] is not None and current['questions'] == value['questions']:
                 return current
-            value = {'schema_version': 1, 'workspace_id': workspace_id,
-                     'revision': secrets.token_hex(16), 'questions': normalized}
-            if len(json.dumps(value, indent=2).encode()) > 1024 * 1024:
-                raise ValueError('Evaluation question set exceeds the 1 MiB storage limit.')
             path = self._path(workspace_id)
             write_json_atomic(path, value)
             path.chmod(0o600)

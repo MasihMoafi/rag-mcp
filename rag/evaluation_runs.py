@@ -48,7 +48,7 @@ class EvaluationRunStore:
                 or not isinstance(value.get('rows'), list)
                 or len(value['rows']) > len(value['questions'])):
             raise ValueError('Invalid evaluation batch.')
-        if EvaluationSetStore._normalize(value['questions']) != value['questions']:
+        if EvaluationSetStore.normalize(value['questions']) != value['questions']:
             raise ValueError('Invalid evaluation questions.')
         for field in ('workspace_revision', 'question_revision'):
             if not isinstance(value.get(field), str) or not 1 <= len(value[field]) <= 100:
