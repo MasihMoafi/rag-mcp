@@ -320,12 +320,15 @@ def test_codex_sign_in_writes_the_answer_with_rags_prompt(monkeypatch, tmp_path)
 
     def codex(request, config):
         sent.append(request)
-        return {'choices': [{'finish_reason': 'stop', 'message': {'content': 'The limit is 10 MiB per file.'}}]}
+        answer = json.dumps({'claims': [{'text': 'The limit is 10 MiB per file.',
+                                        'support': [{'passage': 1, 'anchor': '10 MiB per file'}]}],
+                             'partial': False})
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}]}
 
     monkeypatch.setattr(codex_answers, 'complete', codex)
     monkeypatch.setattr(hosted, '_post', Mock(side_effect=AssertionError('OpenRouter must not be called')))
     response = json.loads(server.query_knowledge_base('What is the limit?', str(tmp_path)))
-    assert response == {'result': 'The limit is 10 MiB per file.'}
+    assert response == {'result': 'The limit is 10 MiB per file. [1]'}
     assert 'Limits are 10 MiB per file.' in sent[0]['messages'][1]['content']
 
 

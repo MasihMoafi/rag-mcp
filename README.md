@@ -251,6 +251,14 @@ When requested, the answer can include short quotes and available source referen
 Written CLI and MCP answers list the cited files once below the answer, with
 available section, page, cell or line locations. Workspace citations use the
 original document names rather than internal storage names.
+For ordinary cited answers the model returns claims with short supporting
+quotes. The application matches each quote against the passage body before
+adding its number. It can recover a missing or incorrect number from a
+multiword quote found in exactly one passage. Invalid support raises an error.
+This checks where the words occur. Readers still need to judge whether the
+words support the conclusion. Models used for this path must support structured
+JSON answers. Explicit passage requests use the separate excerpt format.
+
 PDF page references use file positions. Missing printed page numbers remain unavailable.
 A query must name an explicit supported file, a narrow directory, or a saved workspace. Directory queries accept an optional file-type filter.
 With no OpenRouter key and no explicit reranker choice, a fresh local profile
@@ -470,6 +478,12 @@ With balanced selection enabled and no active reranker, the first fused
 passage keeps its place. For three or more results, keyword and semantic
 search take turns filling the remaining places, then the selected passages
 appear in fused order. An active reranker receives the full candidate budget.
+
+For OpenRouter's `cohere/rerank-4-fast`, the server returns no matches
+when at least three candidates score weakly together. The highest score
+must be below 0.15 and less than 0.05 above the third score for this rule
+to apply. This heuristic comes from a small English sample and can discard
+relevant matches. Other rerankers retain their own selection behavior.
 
 Scores from different retrieval and reranking models are not comparable;
 there is no universal relevance cutoff. Inspect the passages before using

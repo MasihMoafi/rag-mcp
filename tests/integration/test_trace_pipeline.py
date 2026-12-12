@@ -50,7 +50,10 @@ def pipeline(tmp_path, monkeypatch):
                 {'index': i, 'relevance_score': 1 / (i + 1)}
                 for i in range(len(payload['documents']))
             ], 'usage': {'search_units': 1, 'cost': 0.002}}).encode())
-        return io.BytesIO(json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': 'Friday.'}}],
+        day = 'Sunday.' if 'Sunday.' in payload['messages'][1]['content'] else 'Friday.'
+        answer = json.dumps({'claims': [{'text': day, 'support': [{'passage': 1, 'anchor': day}]}],
+                             'partial': False})
+        return io.BytesIO(json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}],
                                     'usage': {'prompt_tokens': 40, 'completion_tokens': 3,
                                               'cost': 0.0001}}).encode())
 
@@ -62,9 +65,13 @@ def pipeline(tmp_path, monkeypatch):
     document_scope._validated_scope_cache.clear()
 
 
+def _answer(day):
+    return {'result': f'{day}. [1]\n\nSources:\nprivate-source-marker.txt:\n  [1] location: L1'}
+
+
 def test_real_pipeline_trace_matches_synthesis_and_refresh(pipeline, monkeypatch):
     source, directory, requests = pipeline
-    assert json.loads(server.query_knowledge_base('Meeting', str(source))) == {'result': 'Friday.'}
+    assert json.loads(server.query_knowledge_base('Meeting', str(source))) == _answer('Friday')
     first_path, = directory.glob('trace-*.json')
     first = json.loads(first_path.read_text())
     spans = {s['operation']: s for s in first['spans']}
@@ -105,7 +112,7 @@ def test_real_pipeline_trace_matches_synthesis_and_refresh(pipeline, monkeypatch
 
     monkeypatch.setenv('RAG_MCP_TRACE_DIR', 'off')
     before = list(requests)
-    assert json.loads(server.query_knowledge_base('Meeting', str(source))) == {'result': 'Friday.'}
+    assert json.loads(server.query_knowledge_base('Meeting', str(source))) == _answer('Sunday')
     assert len(list(directory.glob('trace-*.json'))) == 2
     assert requests[-2:] == before[-2:]
 
@@ -154,12 +161,12 @@ def test_warm_requests_and_parallel_readers_keep_complete_traces(pipeline):
     source, directory, _ = pipeline
     def query(_):
         return json.loads(server.query_knowledge_base('Meeting', str(source)))
-    assert query(0) == {'result': 'Friday.'}
+    assert query(0) == _answer('Friday')
     sequential = [query(i) for i in range(30)]
     with ThreadPoolExecutor(max_workers=4) as pool:
         parallel = list(pool.map(query, range(30)))
-    assert sequential == [{'result': 'Friday.'}] * 30
-    assert parallel == [{'result': 'Friday.'}] * 30  # parallel callers queue for the engine instead of failing
+    assert sequential == [_answer('Friday')] * 30
+    assert parallel == [_answer('Friday')] * 30  # parallel callers queue for the engine instead of failing
     records = [json.loads(path.read_text()) for path in directory.glob('trace-*.json')]
     assert len(records) == 61
     assert len({r['trace_id'] for r in records}) == 61

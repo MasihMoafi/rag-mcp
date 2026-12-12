@@ -33,9 +33,9 @@ def claim_format() -> dict:
 
 
 def _rank(item: dict, sources: list[str]) -> int:
-    if not isinstance(item, dict) or set(item) != {'passage', 'anchor'}:
+    if not isinstance(item, dict) or set(item) not in ({'passage', 'anchor'}, {'anchor'}):
         raise ValueError
-    rank, anchor = item['passage'], item['anchor']
+    rank, anchor = item.get('passage', 0), item['anchor']
     if type(rank) is not int or not isinstance(anchor, str) or not any(c.isalnum() for c in anchor):
         raise ValueError
     anchor = ' '.join(anchor.split())
@@ -45,7 +45,7 @@ def _rank(item: dict, sources: list[str]) -> int:
     if rank in matches:
         return rank
     # Correct a misnumbered reference only when its text identifies exactly one passage.
-    if len(matches) == 1:
+    if len(matches) == 1 and len(anchor.split()) >= 2:
         return matches[0]
     raise ValueError
 

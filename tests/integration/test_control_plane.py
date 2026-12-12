@@ -84,7 +84,9 @@ def test_browser_cli_and_mcp_share_retrieval_settings_and_saved_runs(tmp_path, m
     def provider(request, **kwargs):
         payload = json.loads(request.data)
         evidence_requests.append(payload['messages'][1]['content'])
-        answer = 'Friday. [1]' if 'Cite supporting passages' in payload['messages'][0]['content'] else 'Friday.'
+        assert payload['response_format']['json_schema']['name'] == 'grounded_answer'
+        answer = json.dumps({'claims': [{'text': 'Friday.', 'support': [
+            {'passage': 1, 'anchor': 'Cedar Lantern meeting happens Friday.'}]}], 'partial': False})
         return io.BytesIO(json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': answer}}],
                                      'usage': {'prompt_tokens': 20, 'completion_tokens': 3}}).encode())
     monkeypatch.setattr(openrouter_pipeline.urllib.request, 'urlopen', provider)

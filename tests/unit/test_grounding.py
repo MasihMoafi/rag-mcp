@@ -52,6 +52,13 @@ def test_unverified_or_ambiguous_evidence_is_never_published(raw):
         render_claims(raw, PASSAGES)
 
 
+def test_missing_number_is_recovered_from_unique_quote_only():
+    item = {'text': 'Thursday.', 'support': [{'anchor': 'now Thursday'}]}
+    assert render_claims(reply(item), PASSAGES) == 'Thursday. [2]'
+    with pytest.raises(PassageAnswerError):
+        render_claims(reply(item), PASSAGES + [PASSAGES[1]])
+
+
 def test_partial_support_and_abstention():
     assert render_claims(reply(), PASSAGES) == ABSTENTION
     text = render_claims(reply(claim('Thursday.', (2, 'now Thursday')), partial=True), PASSAGES)
