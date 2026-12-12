@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - 'rag/trec.py'
+      - 'evals/pyserini_demo.py'
       - '.github/workflows/pyserini.yml'
 permissions:
   contents: read
@@ -33,3 +34,4 @@ jobs:
           test -f "$PYSERINI_EVAL_JAR"
           cd "$GITHUB_WORKSPACE"
           .venv/bin/python -m pytest -q tests/integration/test_mcp_protocol.py::test_pyserini_document_run_through_stdio
+          .venv/bin/python -m evals.pyserini_demo

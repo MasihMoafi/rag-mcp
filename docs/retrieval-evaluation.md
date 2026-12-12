@@ -84,3 +84,8 @@ workshop passages, and mean recall is **1.0000**. With a limit of one, it finds
 one of them. The other questions still find their one relevant passage each, so
 mean recall is **(1 + 1 + 0.5) / 3 = 0.8333**. The second run reuses the human
 relevance labels from the first because the sources and questions match.
+
+Labels carry over only when the workspace revision, selected source IDs,
+question ID and question text match. Two spans from one source match when
+they overlap by at least half the shorter span. A labeled span that matches
+two groups joins them into one answer, regardless of labeling order.

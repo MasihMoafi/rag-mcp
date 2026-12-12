@@ -100,6 +100,7 @@ This is a passage returned by the local keyword index. The run ID, paths and
 log lines can vary.
 
 To measure a retrieval change, [compare two settings on three labeled questions](docs/retrieval-evaluation.md).
+To check document rankings against external judgments, [run the Pyserini example](docs/pyserini.md).
 
 <details>
 <summary>More commands and client setup</summary>
