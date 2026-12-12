@@ -42,7 +42,7 @@ def test_hosted_prompt_scopes_abstention_to_supplied_evidence(monkeypatch, cite_
 
     def response(path, payload, **kwargs):
         captured.update(payload)
-        return {'choices': [{'finish_reason': 'stop', 'message': {'content': 'No supported answer.'}}]}
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': hosted.ABSTENTION}}]}
 
     monkeypatch.setattr(hosted, '_post', response)
     hosted.synthesize_answer('question', [{'content': 'unrelated evidence'}], {'cite_sources': cite_sources})

@@ -1,0 +1,72 @@
+"""Public answers must resolve their evidence against the actual supplied passages."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from rag import codex_answers, openrouter_pipeline as hosted
+from rag.grounding import render_claims
+from rag.passage_answers import ABSTENTION, PassageAnswerError, name_cited_sources
+from rag.reranking import rerank_documents
+
+PASSAGES = [
+    {'name': 'draft.txt', 'content': 'The draft says Tuesday.', 'location': 'L2'},
+    {'name': 'final.txt', 'content': 'The release is now Thursday.', 'location': 'L9'},
+]
+
+
+def claim(text, *refs):
+    return {'text': text, 'support': [{'passage': i, 'anchor': anchor} for i, anchor in refs]}
+
+
+def reply(*claims, partial=False):
+    return json.dumps({'claims': claims, 'partial': partial})
+
+
+@pytest.mark.parametrize('provider', ['openrouter', 'codex'])
+def test_cited_answer_uses_each_claims_verified_source(monkeypatch, provider):
+    def respond(request, config):
+        assert request['response_format']['json_schema']['strict']
+        raw = reply(claim('Originally Tuesday.', (1, 'draft says Tuesday')),
+                    claim('Now Thursday.', (1, 'now Thursday'), (2, 'release is now')))
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': raw}}]}
+
+    monkeypatch.setattr(codex_answers, 'complete', respond)
+    monkeypatch.setattr(hosted, '_post', lambda path, request, **kw: respond(request, {}))
+    answer = hosted.synthesize_answer('What changed?', PASSAGES, {
+        'answer_provider': provider, 'openrouter_api_key': 'fixture', 'cite_sources': True})
+    assert name_cited_sources(answer, PASSAGES) == (
+        'Originally Tuesday. [1]\nNow Thursday. [2]\n\nSources:\n'
+        'draft.txt:\n  [1] location: L2\nfinal.txt:\n  [2] location: L9')
+
+
+@pytest.mark.parametrize('raw', [
+    'Thursday.', reply(claim('Thursday.')), reply(claim('Thursday.', (2, 'Wednesday'))),
+    reply(claim('Thursday.', (2, 'final.txt'))), reply(claim('Thursday.', (3, 'The'))),
+    reply(claim('Thursday. [99]', (2, 'now Thursday'))), reply(claim('Thursday.', (1, 'day'))),
+    reply(claim('Thursday.', (True, 'now Thursday'))),
+])
+def test_unverified_or_ambiguous_evidence_is_never_published(raw):
+    with pytest.raises(PassageAnswerError):
+        render_claims(raw, PASSAGES)
+
+
+def test_partial_support_and_abstention():
+    assert render_claims(reply(), PASSAGES) == ABSTENTION
+    text = render_claims(reply(claim('Thursday.', (2, 'now Thursday')), partial=True), PASSAGES)
+    assert text.startswith('Thursday. [2]') and 'rest of the question' in text
+
+
+@pytest.mark.parametrize('model,scores,count', [
+    (hosted.COHERE_RERANK_4_FAST, [.07, .06, .05], 0),
+    (hosted.COHERE_RERANK_4_FAST, [.67, .14, .13], 3),
+    (hosted.COHERE_RERANK_4_FAST, [.13, .04, .02], 3),
+    (hosted.COHERE_RERANK_4_FAST, [.07, .06], 2),
+    ('different/model', [.07, .06, .05], 3),
+])
+def test_weak_cluster_screen_is_model_specific(model, scores, count):
+    pipeline = SimpleNamespace(reranker_type='openrouter',
+                               reranker=SimpleNamespace(model_name=model, predict=lambda pairs: scores))
+    docs = [{'content': str(i)} for i in range(len(scores))]
+    assert rerank_documents(pipeline, docs, 'query', 5) == docs[:count]

@@ -201,6 +201,11 @@ def rerank_documents(self, docs: List[Dict], query: str, k: int) -> List[Dict]:
         ranked = sorted(zip(docs, scores), key=lambda x: x[1], reverse=True)
         tracing.passages('ranked', [dict(doc, score=score) for doc, score in ranked])
         tracing.annotate(score_kind='reranker')
+        from .openrouter_pipeline import COHERE_RERANK_4_FAST
+        if (self.reranker_type == 'openrouter' and getattr(self.reranker, 'model_name', None) == COHERE_RERANK_4_FAST
+                and len(ranked) >= 3 and ranked[0][1] < .15 and ranked[0][1] - ranked[2][1] < .05):
+            tracing.passages('selected', [])
+            return []
         tracing.passages('selected', [dict(doc, score=score) for doc, score in ranked[:k]])
 
         return [doc for doc, score in ranked[:k]]

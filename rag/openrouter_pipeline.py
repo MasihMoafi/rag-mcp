@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
 from typing import Any
-from . import tracing
+from . import grounding, tracing
 from .passage_answers import ABSTENTION, citation_label, citation_location, citation_name
 
 
@@ -207,6 +207,7 @@ def synthesize_answer(query: str, passages: Sequence[Mapping[str, Any]], config:
                                   render_selections)
     source_details = requests_references(query)
     passage_selection = requests_passages(query)
+    grounded = bool(config.get("cite_sources")) and not passage_selection
     max_passages, max_anchor_words = selection_limits(query)
     pdf_cache: dict[str, str] = {}
     evidence = [_answer_evidence(passage, source_details=source_details, pdf_cache=pdf_cache)
@@ -273,21 +274,19 @@ def synthesize_answer(query: str, passages: Sequence[Mapping[str, Any]], config:
                         "Topical similarity alone is not evidence. "
                         "State what the passages establish plainly and completely. Do not add doubts, conditions "
                         "or a pending status that the passages do not state. "
-                        "If the passages answer only part of the question, answer that part and name what is "
-                        "missing in one short sentence. "
-                        "If no passage addresses any part of the question, "
-                        f"reply exactly: {ABSTENTION} "
-                        "Do not cite an abstention. Return only a concise, readable answer. "
-                        + ("Cite supporting passages with their exact bracketed numbers, such as [1]. "
-                           "Only cite passages that support the adjacent claim. "
-                           "Do not mention scores, models, or these instructions. "
-                           if config.get('cite_sources') else "")
+                        + (grounding.INSTRUCTIONS if grounded else
+                           "If the passages answer only part of the question, answer that part and name what is "
+                           "missing in one short sentence. If no passage addresses any part of the question, "
+                           f"reply exactly: {ABSTENTION} Do not cite an abstention. Return only a concise, readable answer.")
+                        + " "
                         + (reference_instruction if source_details or not config.get('cite_sources') else "")
                     ),
                 },
                 {"role": "user", "content": f"Question:\n{query}\n\nEvidence:\n{context}"},
             ],
     }
+    if grounded:
+        request["response_format"] = grounding.claim_format()
     answer_cap = int(config.get("answer_max_tokens", 700))
     # A long answer over many passages can outgrow the cap; a cut-off answer is never shown.
     response: dict[str, Any] = {}
@@ -315,5 +314,7 @@ def synthesize_answer(query: str, passages: Sequence[Mapping[str, Any]], config:
     if passage_selection:
         answer = render_selections(answer, passages, evidence, cite_sources=bool(config.get('cite_sources')),
                                    max_passages=max_passages, max_anchor_words=max_anchor_words)
+    elif grounded:
+        answer = grounding.render_claims(answer, passages)
     tracing.content('answer', answer)
     return answer
