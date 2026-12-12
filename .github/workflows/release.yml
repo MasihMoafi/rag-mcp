@@ -2,6 +2,11 @@ name: Release packages
 
 on:
   workflow_dispatch:
+    inputs:
+      retry_npm:
+        description: Publish the latest verified GitHub package already available on PyPI
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
@@ -118,9 +123,43 @@ jobs:
           packages-dir: dist/python/
           skip-existing: true
 
+  released-package:
+    if: github.event_name == 'workflow_dispatch' && inputs.retry_npm
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Match the published Python files and npm archive to the same stable release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          v="${tag#v}"
+          mkdir published
+          cd published
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p '*.whl' -p '*.tar.gz' -p '*.tgz'
+          sha256sum --strict -c SHA256SUMS
+          curl -fsS "https://pypi.org/pypi/ragmcp-cli/$v/json" |
+            jq -er '.urls[] | .digests.sha256 + "  " + .filename' | sha256sum --strict -c -
+          tar -xOf "ragmcp-cli-$v.tgz" package/package.json |
+            jq -e --arg v "$v" '.name == "ragmcp-cli" and .version == $v'
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: published-artifacts
+          path: published/*
+          if-no-files-found: error
+
   publish-npm:
-    if: github.event_name == 'push' && vars.PUBLISH_ENABLED == 'true'
-    needs: [build, publish-pypi]
+    needs: [build, quality, relevance, installed-artifact, publish-pypi, released-package]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && needs.quality.result == 'success' &&
+          needs.relevance.result == 'success' && needs.installed-artifact.result == 'success' &&
+          (needs.publish-pypi.result == 'success' ||
+           (github.ref == 'refs/heads/main' && inputs.retry_npm && needs.released-package.result == 'success')) }}
     runs-on: ubuntu-latest
     environment: npm
     permissions:
@@ -133,13 +172,15 @@ jobs:
       - run: npm install -g npm@11.13.0
       - uses: actions/download-artifact@v8
         with:
-          name: release-artifacts
+          name: ${{ inputs.retry_npm && 'published-artifacts' || 'release-artifacts' }}
           path: dist
       - name: Verify hashes and publish launcher
+        env:
+          PUBLISHED_VERSION: ${{ needs.released-package.outputs.version }}
         run: |
           cd dist
           sha256sum -c SHA256SUMS
-          version="${GITHUB_REF_NAME#v}"
+          version="${PUBLISHED_VERSION:-${GITHUB_REF_NAME#v}}"
           if ! npm view "ragmcp-cli@$version" version >/dev/null 2>&1; then
             npm publish ./*.tgz --ignore-scripts --provenance --access public
           fi
