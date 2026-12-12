@@ -254,7 +254,9 @@ original document names rather than internal storage names.
 For ordinary cited answers the model returns claims with short supporting
 quotes. The application matches each quote against the passage body before
 adding its number. It can recover a missing or incorrect number from a
-multiword quote found in exactly one passage. Invalid support raises an error.
+multiword quote found in one passage. If overlapping passages contain the quote,
+the source identity and character offsets must locate it at the same position
+in every match. Invalid support raises an error.
 The server compares numeric literals and English weekdays against each
 claim's own quotes. It also checks for an added or missing “not” or “never”
 in otherwise identical English text. Keep values in their source form because

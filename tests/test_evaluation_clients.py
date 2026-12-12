@@ -82,6 +82,8 @@ def test_cli_and_mcp_share_human_labels(workspace, monkeypatch):
                   'source_count': 1, 'duration_ms': 4, 'error': None}],
     })
     RunResultStore().save({'schema_version': 1, 'workspace_id': 'book', 'run_id': run_id, 'status': 'success',
+                           'workspace_revision': 'w1',
+                           'answer_evidence': [{'rank': 1, 'source_id': 'source', 'content': 'Friday'}],
                            'evidence': [{'rank': 1, 'source_id': 'source', 'content': 'Friday',
                                          'start_offset': 0, 'end_offset': 6}]})
     output = io.StringIO()

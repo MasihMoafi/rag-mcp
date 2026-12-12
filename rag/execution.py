@@ -140,10 +140,17 @@ def _answer_snapshot(passages, source_paths, selected_files):
         source = source_paths.get(path)
         body = passage.get('original_content') or passage.get('content')
         # Dropping just one invalid item would shift all later citation numbers.
-        if (path not in selected or not source or not isinstance(body, str) or not body
-                or body not in source['content'].replace('\f', ' ')):
+        if path not in selected or not source or not isinstance(body, str) or not body:
+            return None
+        start, end = passage.get('start_offset'), passage.get('end_offset')
+        text = source['content']
+        if type(start) is int and type(end) is int:
+            if not (0 <= start < end <= len(text) and text[start:end].replace('\f', ' ') == body):
+                return None
+        elif body not in text.replace('\f', ' '):
             return None
         row = {key: passage[key] for key in ('content', 'location', 'heading', 'start_line',
+                                             'start_offset', 'end_offset',
                                              'end_line', 'page_number') if key in passage}
         if body != passage.get('content'):
             row['original_content'] = body

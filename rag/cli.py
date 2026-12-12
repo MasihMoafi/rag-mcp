@@ -589,7 +589,7 @@ def _main(
             return '—' if number is None else f'{number:.2f}'
         print(f"faithfulness {score(summary['faithfulness'])}  relevance {score(summary['relevance'])}", file=stdout)
         print(f"{summary['answered']} answered, {summary['abstained']} abstained, {summary['unsupported_claims']} unsupported claims, "
-              f"{summary['missing_evidence']} with expired evidence · {value['status']} · judge {value['judge_model']}", file=stdout)
+              f"{summary['missing_evidence']} without saved answer context · {value['status']} · judge {value['judge_model']}", file=stdout)
         if value['error']:
             print(value['error'], file=stdout)
         return 0

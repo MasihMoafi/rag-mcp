@@ -36,7 +36,26 @@ def claim_format() -> dict:
     return {'type': 'json_schema', 'json_schema': {'name': 'grounded_answer', 'strict': True, 'schema': schema}}
 
 
-def _reference(item: dict, sources: list[str]) -> tuple[int, re.Match[str] | None]:
+def _same_occurrence(pattern, ranks, sources, passages):
+    """Two overlapping windows can show the same quote at one absolute source position."""
+    positions = set()
+    for rank in ranks:
+        passage, text = passages[rank - 1], sources[rank - 1]
+        source = passage.get('file_path') or passage.get('source_id')
+        start, end = passage.get('start_offset'), passage.get('end_offset')
+        if (not isinstance(source, str) or not source or type(start) is not int or start < 0
+                or type(end) is not int or end - start != len(text)):
+            return False
+        for match in pattern.finditer(text):
+            if cuts_number(match):
+                return False
+            positions.add((source, start + match.start(), start + match.end()))
+            if len(positions) > 1:
+                return False
+    return len(positions) == 1
+
+
+def _reference(item: dict, sources: list[str], passages) -> tuple[int, re.Match[str] | None]:
     if not isinstance(item, dict) or set(item) not in ({'passage', 'anchor'}, {'anchor'}):
         raise ValueError
     rank, anchor = item.get('passage', 0), item['anchor']
@@ -47,7 +66,9 @@ def _reference(item: dict, sources: list[str]) -> tuple[int, re.Match[str] | Non
     pattern = re.compile(r'(?<!\w)' + phrase + r'(?!\w)')
     if not 1 <= rank <= len(sources) or not pattern.search(sources[rank - 1]):
         matches = [i for i, body in enumerate(sources, 1) if pattern.search(body)]
-        if len(matches) != 1 or len(anchor.split()) < 2:
+        if not matches or len(anchor.split()) < 2:
+            raise ValueError
+        if len(matches) > 1 and not _same_occurrence(pattern, matches, sources, passages):
             raise ValueError
         rank = matches[0]
     occurrences = pattern.finditer(sources[rank - 1])
@@ -91,7 +112,7 @@ def render_claims(raw: str, passages: Sequence[Mapping[str, Any]], *, name_sourc
                 raise ValueError
             ranks = {}
             for item in support:
-                rank, match = _reference(item, sources)
+                rank, match = _reference(item, sources, passages)
                 references[rank].append(match)
                 ranks[rank] = None
             check_support(text, [item['anchor'] for item in support])

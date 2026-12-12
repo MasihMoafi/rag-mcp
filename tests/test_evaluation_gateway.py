@@ -38,6 +38,8 @@ def gateway(tmp_path, monkeypatch):
                 'error': 'Cancelled' if kwargs['cancelled'].is_set() else None,
                 'evidence': [] if kwargs['cancelled'].is_set() else [{'rank': 1, 'source_id': 'source', 'content': 'Friday',
                     'start_offset': 0, 'end_offset': 6}]}
+        if kwargs.get('save_answer_context'):
+            value.update(workspace_revision=kwargs['workspace_revision'], answer_evidence=value['evidence'])
         kwargs['result_store'].save(value)
         return value
     server = create_companion_server(token='secret', workspace_store=workspaces, run_executor=execute,

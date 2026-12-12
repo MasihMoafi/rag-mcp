@@ -46,11 +46,19 @@ def test_answer_check_replays_the_live_request_after_a_workspace_edit(tmp_path, 
     monkeypatch.setattr(fetch, 'expand_answer_context', lambda rows, files, scope, radius, whole:
                         expand_passage_windows(rows, chunks, lambda path: Path(path).read_text(),
                                                radius, set(map(str, paths)), whole))
-    requests = []
+    requests, judged = [], []
 
     def respond(endpoint, payload, **kwargs):
         requests.append(payload['messages'][1]['content'])
-        return {'choices': [{'finish_reason': 'stop', 'message': {'content': hosted.ABSTENTION}}]}
+        content = hosted.ABSTENTION
+        if 'Ends Friday.' in requests[-1]:
+            content = json.dumps({'claims': [{'text': 'Friday.', 'support': [
+                {'passage': 1, 'anchor': 'Ends Friday.'}]}], 'partial': False})
+        return {'choices': [{'finish_reason': 'stop', 'message': {'content': content}}]}
+
+    def judge(question, reply, passages):
+        judged.append((reply, passages[0]['source_id']))
+        return {'claims': [{'claim': 'Friday.', 'supported': True}], 'relevance': 'full'}
 
     monkeypatch.setattr(hosted, '_post', respond)
     live = execute_run(question, workspace_id='book', client='mcp', workspace_store=workspace, result_store=results)
@@ -64,9 +72,15 @@ def test_answer_check_replays_the_live_request_after_a_workspace_edit(tmp_path, 
     assert str(tmp_path) not in json.dumps(saved.get('answer_evidence'))
     workspace.replace('book', 'Book', [{**docs[0], 'content': 'Now ends Tuesday.'}],
                       expected_revision=original['revision'])
-    checked = check_answers('book', batch['batch_id'], store=EvaluationAnswerStore(workspace, results))
+    checked = check_answers('book', batch['batch_id'], store=EvaluationAnswerStore(workspace, results),
+                            judge=judge)
     assert checked['status'] == 'success'
     assert requests == [requests[0], requests[0]]
     assert ('Ends Friday.' in requests[0]) == (case != 'no_expansion')
     assert ('Ends Monday.' in requests[0]) == (case == 'same_name')
     assert requests[0].count('<passage ') == len(docs)
+    if case == 'no_expansion':
+        assert not judged and checked['items'][0]['abstained']
+    else:
+        assert judged == [('Friday. [1]', 'draft')]
+        assert live['answer'].startswith('Friday. [1]\n\nSources:\nterms.txt:')
