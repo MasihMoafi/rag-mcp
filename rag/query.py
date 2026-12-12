@@ -51,6 +51,7 @@ def query_documents(
     extensions: list[str] | None = None,
     *, selected_files: list[str] | None = None, all_sources: bool = False,
     cite_sources: bool = False, name_sources: bool = False, retrieval_only: bool = False,
+    save_answer_context: bool = False,
     answer_model: str | None = None, source_names: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Run retrieval and optional answer synthesis within a validated scope."""
@@ -143,15 +144,21 @@ def query_documents(
             from rag.openrouter_pipeline import synthesize_answer
             from rag.passage_answers import ABSTENTION, PassageAnswerError
 
-            if value and not retrieval_only:
+            if retrieval_only:
+                # Score the original hits even when the answer model reads a wider window.
+                tracing.passages('synthesis_evidence', value)
+                if not save_answer_context:
+                    return {'result': 'Retrieval completed.'}
+            if value:
                 answer_context = retrieval_config()
                 radius = int(answer_context['context_radius'])
                 whole = int(answer_context['whole_document_chars'])
                 if radius or whole:
                     value = module.expand_answer_context(value, fetch_doc_path, fetch_scope, radius, whole)
-            tracing.passages('synthesis_evidence', value)
             if retrieval_only:
+                tracing.passages('answer_context', value)
                 return {'result': 'Retrieval completed.'}
+            tracing.passages('synthesis_evidence', value)
             if not value:
                 tracing.annotate(skipped_reason='no_passages')
                 return {'result': ABSTENTION + (f'\n\n{notice}' if notice else '')}

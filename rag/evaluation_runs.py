@@ -193,7 +193,8 @@ def execute_evaluation(workspace_id: str, *, batch_id: str | None = None,
                 started = time.monotonic()
                 result = (executor or execute_run)(question['question'], workspace_id=workspace_id, client=client,
                     run_id=uuid.uuid4().hex, workspace_store=store.workspaces, workspace_revision=value['workspace_revision'],
-                    source_ids=selected, configuration_revision=revision, mode='retrieve', cancelled=cancelled, result_store=result_store)
+                    source_ids=selected, configuration_revision=revision, mode='retrieve', save_answer_context=True,
+                    cancelled=cancelled, result_store=result_store)
                 evidence = result.get('evidence', []) if result['status'] == 'success' else []
                 value['rows'].append({'question_id': question['id'], 'run_id': result['run_id'], 'status': result['status'],
                     'passage_count': len(evidence), 'source_count': len({item['source_id'] for item in evidence}),

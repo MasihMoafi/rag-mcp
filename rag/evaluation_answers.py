@@ -35,7 +35,7 @@ _VERDICT = {'type': 'json_schema', 'json_schema': {'name': 'answer_check', 'stri
 def judge_answer(question, answer, passages, config):
     """Split the answer into claims, mark each supported or not by the passages, and rate relevance."""
     cited = cited_ranks(answer)
-    context = '\n\n'.join(f'<passage {index}>\n{str(passage.get("content") or "").strip()}\n</passage {index}>'
+    context = '\n\n'.join(f'<passage {index}>\n{str(passage.get("original_content") or passage.get("content") or "").strip()}\n</passage {index}>'
                           for index, passage in enumerate(passages, 1) if str(index) in cited)
     response = _post('/chat/completions', {
         'model': str(config.get('judge_model') or config.get('answer_model') or DEEPSEEK_FLASH),
@@ -161,12 +161,17 @@ def check_answers(workspace_id, batch_id, *, store=None, cancelled=None, answer=
                 item = {'question_id': row['question_id'], 'run_id': row['run_id'], 'status': 'success', 'answer': None,
                         'abstained': False, 'claims': [], 'faithfulness': None, 'relevance': None, 'error': None}
                 value['items'].append(item)
-                result = store.results.read(row['run_id']) if row['passage_count'] else {'evidence': []}
-                if not result or result.get('workspace_id', workspace_id) != workspace_id or not isinstance(result.get('evidence'), list):
+                result = store.results.read(row['run_id']) or {}
+                passages = result.get('answer_evidence')
+                if (result.get('workspace_id') != workspace_id or result.get('status') != 'success'
+                        or result.get('workspace_revision') != batch['workspace_revision']
+                        or not isinstance(passages, list) or (row['passage_count'] and not passages)
+                        or any(not isinstance(p, dict) or p.get('rank') != rank
+                               or p.get('source_id') not in batch['source_ids']
+                               for rank, p in enumerate(passages, 1))):
                     item['status'] = 'missing_evidence'
                     store.save(value)
                     continue
-                passages = sorted((p for p in result['evidence'] if isinstance(p, dict)), key=lambda p: p['rank'])
                 question = questions[row['question_id']]
                 try:
                     item['answer'] = answer(question, passages) if passages else ABSTENTION

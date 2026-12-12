@@ -497,7 +497,11 @@ explicit reason that no passages were found.
 
 `rag evaluations`, `rag labels`, and `rag conversations` manage workspace
 questions, judgments, and answer conversations. Their MCP counterparts share
-the same records.
+the same records. Workspace evaluation batches save the ranked hits for retrieval
+scoring and a separate local copy of the passages prepared for answering.
+Answer checks replay the original order, neighbouring text and whole short
+documents even if the workspace has since changed. They skip expired results
+and older batches without this snapshot. Run a new batch to check those answers.
 
 ### Trust boundary
 

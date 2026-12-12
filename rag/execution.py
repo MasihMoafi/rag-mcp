@@ -131,13 +131,33 @@ def retrieval_response(result: dict[str, Any], *, include_content: bool = False)
             'passage_count': len(passages), 'passages': passages}
 
 
+def _answer_snapshot(passages, source_paths, selected_files):
+    """Keep ordered answer input from this workspace revision, without paths or ranking data."""
+    snapshot = []
+    selected = set(selected_files or ())
+    for rank, passage in enumerate(passages, 1):
+        path = str(passage.get('file_path') or passage.get('source') or '')
+        source = source_paths.get(path)
+        body = passage.get('original_content') or passage.get('content')
+        # Dropping just one invalid item would shift all later citation numbers.
+        if (path not in selected or not source or not isinstance(body, str) or not body
+                or body not in source['content'].replace('\f', ' ')):
+            return None
+        row = {key: passage[key] for key in ('content', 'location', 'heading', 'start_line',
+                                             'end_line', 'page_number') if key in passage}
+        if body != passage.get('content'):
+            row['original_content'] = body
+        snapshot.append(dict(row, rank=rank, source_id=source['id'], name=source['name']))
+    return snapshot
+
+
 def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = None,
                 workspace_id: str = "", *, client: str = "cli", cancelled: Event | None = None,
                 run_id: str | None = None, workspace_store: WorkspaceStore | None = None,
                 source_ids: list[str] | None = None, workspace_revision: str | None = None,
                 result_store: RunResultStore | None = None, mode: str = 'answer',
                 answer_model: str | None = None, configuration_revision: str | None = None,
-                request_hash_override: str | None = None) -> dict[str, Any]:
+                request_hash_override: str | None = None, save_answer_context: bool = False) -> dict[str, Any]:
     """Public adapters select answer/error; private callers can inspect actual evidence."""
     from rag.query import query_documents
 
@@ -155,9 +175,13 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
     selected_files = None
     all_sources = False
     checked = None  # Passages that reached synthesis; None until synthesis starts.
+    answer_evidence = None
 
     def observe(name, passages):
-        nonlocal checked
+        nonlocal checked, answer_evidence
+        if name == 'answer_context' and save_answer_context:
+            answer_evidence = _answer_snapshot(passages, source_paths, selected_files)
+            return
         if name == 'synthesis_evidence':
             checked = len(passages)
         if name == 'synthesis_evidence' and snapshot is None and mode == 'retrieve':
@@ -280,6 +304,7 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
                 selected_files=selected_files, all_sources=all_sources,
                 cite_sources=client in ('studio', 'cli', 'mcp'), name_sources=client in ('cli', 'mcp'),
                 retrieval_only=mode == 'retrieve', answer_model=answer_model,
+                save_answer_context=save_answer_context,
                 source_names={path: source['name'] for path, source in source_paths.items()},
             )
             with tracing.span('public.boundary'):
@@ -290,12 +315,14 @@ def execute_run(query: str, doc_path: str = "", extensions: list[str] | None = N
                 result['error'] = answer
             else:
                 result.update(status='success', answer=answer if mode == 'answer' else None)
+                if save_answer_context:
+                    result['answer_evidence'] = answer_evidence
                 # An empty search may also carry a skipped-file notice.
                 if mode == 'answer' and checked is not None and (
                     answer == ABSTENTION or (checked == 0 and answer.startswith(ABSTENTION + '\n\n'))
                 ):
-                    result['reason'] = (f"Search found {checked} passage{'s' if checked != 1 else ''}, "
-                                        "but none of them answers the question." if checked
+                    result['reason'] = ("The answer model declined to answer after reviewing "
+                                        f"{checked} passage{'s' if checked != 1 else ''}." if checked
                                         else 'Search found no passages in the selected sources.')
             tracing.content('public_result', json.dumps(response))
     except tracing.RunCancelled:
