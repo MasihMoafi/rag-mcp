@@ -8,6 +8,17 @@ from typing import Any, Dict, List, Tuple
 from tantivy import Filter, TextAnalyzerBuilder, Tokenizer
 
 
+# The analyzer keeps many English question words, including auxiliaries that
+# also occur frequently in prose and source files. Keep literal searches intact.
+_QUESTION_WORDS = frozenset("""
+    who whom whose what when where which why how
+    can could would should may might must will shall
+    do does did have has had am is are was were be been being
+    i me my we our you your they their it its this these those
+    from into about by with for of on to at as
+""".split())
+
+
 def prose_keyword_query(text: str) -> str:
     """Remove stop words from ordinary English prose before keyword retrieval."""
     # Leave quoted phrases, identifiers, operators and exact code syntax to FTS.
@@ -16,6 +27,12 @@ def prose_keyword_query(text: str) -> str:
     analyzer = (TextAnalyzerBuilder(Tokenizer.simple()).filter(Filter.lowercase())
                 .filter(Filter.stopword("english")).build())
     words = analyzer.analyze(text)
+    if text.endswith("?"):
+        if words[:2] == ["how", "long"]:
+            words = words[2:] or words
+        terms = [word for word in words if word not in _QUESTION_WORDS]
+        if terms:
+            return " ".join(terms)
     return " ".join(words) or text
 
 

@@ -54,3 +54,21 @@ def test_prose_keyword_search_ignores_stopword_only_hits_in_the_symbol_field(tmp
     assert ids("job queue") == {"code"}  # Split CamelCase identifiers still match.
     assert ids("in") == {"code"}  # An explicitly searched function word survives.
     assert ids('"museum hours"') == {"hours"}
+
+
+def test_english_questions_do_not_match_only_on_auxiliaries(tmp_path):
+    backend = LanceDBBackend("questions", None, persist_path=str(tmp_path), keyword_stemming=True)
+    backend.add_documents_batch([
+        {"id": "noise", "content": "Each worker has a long shift and travels from home."},
+        {"id": "plant", "content": "Orchid roots prefer loose bark."},
+    ])
+
+    def ids(query):
+        return {doc["id"] for doc in backend.search_fts(query)}
+
+    assert ids("Which instrument has copper strings?") == set()
+    assert ids("How long should I simmer lentils?") == set()
+    assert ids("Which orchids grow from bark?") == {"plant"}
+    assert ids("long") == {"noise"}
+    assert ids('"long shift"') == {"noise"}
+    assert ids("has?") == {"noise"}

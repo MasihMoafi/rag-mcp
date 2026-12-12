@@ -36,8 +36,8 @@ jobs:
         run: .venv/bin/python evals/experiments/bge-relevance/run.py "$RUNNER_TEMP/relevance.json"
       - name: Compare keyword and hybrid workspace retrieval
         run: |
-          .venv/bin/python evals/code-retrieval/workspace.py keyword hybrid rerank12
-          .venv/bin/python evals/code-retrieval/workspace.py --validation keyword hybrid rerank12
+          .venv/bin/python evals/code-retrieval/workspace.py keyword hybrid long
+          .venv/bin/python evals/code-retrieval/workspace.py --validation keyword hybrid long
       - uses: actions/upload-artifact@v7
         if: always()
         with:
