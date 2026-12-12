@@ -86,3 +86,29 @@ def test_whole_document_points_to_wrapped_quote_and_keeps_repeated_text_ambiguou
     assert render_claims(raw, [passage], name_sources=True).endswith('location: L12-L13')
     repeated = reply(claim('Terms.', (1, 'Terms')))
     assert render_claims(repeated, [passage], name_sources=True).endswith('location: L10-L14')
+
+
+@pytest.mark.parametrize('text,anchor', [
+    ('The budget is 65 credits.', 'The budget is 40 credits.'),
+    ('The meeting is Friday.', 'The meeting is Thursday.'),
+    ('Badges are transferable.', 'Badges are not transferable.'),
+    ('The rate is 5%.', 'The rate is 15%.'),
+    ('The change is 12 degrees.', 'The change is -12 degrees.'),
+    ('مهلت ۱۵ روز است.', 'مهلت ۵ روز است.'),
+])
+def test_real_quote_cannot_back_a_changed_detail(text, anchor):
+    # The wrong detail also occurs elsewhere in this document. Only the cited quote counts.
+    passage = {'content': anchor + '\nEarlier draft: ' + text}
+    with pytest.raises(PassageAnswerError):
+        render_claims(reply(claim(text, (1, anchor))), [passage])
+
+
+@pytest.mark.parametrize('text,anchor', [
+    ('The budget is 1,500 credits.', 'Approved budget: 1500 credits.'),
+    ('مهلت ۱۵ روز است.', 'مهلت 15 روز است.'),
+    ('Badges cannot be shared.', 'Badges are not transferable.'),
+    ('The meeting has a new date.', 'The meeting is now Thursday.'),
+])
+def test_valid_rewording_retains_its_citation(text, anchor):
+    answer = render_claims(reply(claim(text, (1, anchor))), [{'content': anchor}])
+    assert answer == text + ' [1]'
