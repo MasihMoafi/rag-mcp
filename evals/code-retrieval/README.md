@@ -48,3 +48,18 @@ answers can be overfit.
 
 One corpus, one language, eighteen questions, one author. It shows a direction, not
 a benchmark.
+
+## Workspace search on this repository
+
+Run `python evals/code-retrieval/workspace.py` with the project dependencies
+installed. The semantic relevance workflow runs this comparison on a remote
+worker. It uses temporary indexes and downloads a FastEmbed model. It needs
+no provider key.
+
+Each mode searches the same 14 files through a fresh server. The report
+shows where the expected text first appears among five passages for seven
+questions. It reports the unrelated question separately. A wording change
+in a source can count as a miss, so inspect the returned files before
+attributing a change to ranking. The first search includes indexing.
+The warm median covers the remaining seven calls, including the unrelated
+question. These timings describe one run on a small corpus.

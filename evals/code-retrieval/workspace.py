@@ -17,11 +17,12 @@ FILES = {
             'evaluation_runs', 'run_results'],
 }
 # Match an answer-bearing fragment, not just the right file.
+LABEL_RULE = 'Labels carry over only when the workspace revision, selected source IDs'
 CASES = [
     ('scoring', 'How do I score queries with no hits in Pyserini?', 'counts judged queries missing from the ranking as zero'),
-    ('error', 'Where does workspace_unavailable come from?', 'workspace_unavailable'),
-    ('paraphrase', 'If I restrict the experiment to fewer files, will my old ratings still count?', 'selected source IDs'),
-    ('terminology', 'Do evaluation labels carry over when selected sources change?', 'selected source IDs'),
+    ('error', 'Where does workspace_unavailable come from?', 'workspace_id does not name an available local workspace'),
+    ('paraphrase', 'If I restrict the experiment to fewer files, will my old ratings still count?', LABEL_RULE),
+    ('terminology', 'Do evaluation labels carry over when selected sources change?', LABEL_RULE),
     ('retention', 'How long are operational traces kept?', 'seven days or when retaining'),
     ('cancel', 'Does cancelling a tool call guarantee it stops immediately?', 'already running may finish'),
     ('limits', 'Can I import all of NFCorpus into a workspace?', '500 documents or 200 questions'),
@@ -65,7 +66,7 @@ def measure(root, corpus, provider):
                 print(provider, name, 'passages:', len(hits))
                 continue
             rank = next((p['rank'] for p in hits if expected in ' '.join(p['content'].split())), None)
-            print(provider, name, 'rank:', rank, 'first file:', hits[0]['name'] if hits else None)
+            print(provider, name, 'rank:', rank, 'files:', [p['name'] for p in hits])
             ranks.append(rank)
         server.stdin.close()
         assert server.wait(timeout=30) == 0
