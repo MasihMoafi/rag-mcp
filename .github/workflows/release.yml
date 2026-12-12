@@ -175,9 +175,11 @@ jobs:
           if ! npm view "ragmcp-cli@$version" version >/dev/null 2>&1; then
             npm publish ./*.tgz --ignore-scripts --provenance --access public
           fi
-          for _ in {1..10}; do
+          # npm can accept a signed upload several minutes before the default install changes.
+          for attempt in {1..40}; do
             if [[ "$(npm view ragmcp-cli version --prefer-online)" == "$version" ]]; then exit 0; fi
-            sleep 6
+            echo "Waiting for npm to serve the new default version ($attempt/40)"
+            sleep 15
           done
           exit 1
 
