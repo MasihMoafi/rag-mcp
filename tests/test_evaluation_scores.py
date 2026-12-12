@@ -18,7 +18,7 @@ def stores(tmp_path):
 
 
 def save_batch(stores, batch_id, passages_by_question, *, revision=None, questions=('q1', 'q2'),
-               question_revision='r1', question_texts=None):
+               question_revision='r1', question_texts=None, sources=None):
     workspaces, current, results, labels = stores
     rows = []
     for index, question in enumerate(questions):
@@ -31,7 +31,7 @@ def save_batch(stores, batch_id, passages_by_question, *, revision=None, questio
     question_texts = question_texts or {}
     labels.batches.save({'schema_version': 1, 'workspace_id': 'book', 'batch_id': batch_id, 'status': 'success',
         'started_unix': 1.0, 'finished_unix': 2.0, 'error': None, 'question_revision': question_revision,
-        'workspace_revision': revision or current, 'configuration_revision': '0' * 64, 'source_ids': ['doc'],
+        'workspace_revision': revision or current, 'configuration_revision': '0' * 64, 'source_ids': sources or ['doc'],
         'questions': [{'id': item, 'question': question_texts.get(item, f'{item}?')} for item in questions], 'rows': rows})
     return {row['question_id']: row['run_id'] for row in rows}
 
@@ -137,3 +137,21 @@ def test_expired_run_evidence_is_reported_not_scored(stores):
     summary = score_batch('book', 'a' * 32, stores[3])['summary']
 
     assert summary['missing_evidence'] == 1 and summary['judged_questions'] == 0
+
+
+def test_same_revision_different_source_selection_does_not_share_labels(stores):
+    runs = save_batch(stores, 'a' * 32, {'q1': [ANSWER]})
+    mark(stores, 'a' * 32, runs['q1'], 1, 'relevant')
+    save_batch(stores, 'b' * 32, {'q1': [ANSWER]}, sources=['doc', 'other'])
+    assert score_batch('book', 'b' * 32, stores[3])['summary']['judged_questions'] == 0
+
+
+@pytest.mark.parametrize('order', [[0, 100, 50], [0, 50, 100], [100, 50, 0]])
+def test_bridging_judgment_connects_both_spans_in_any_order(stores, order):
+    runs = save_batch(stores, 'a' * 32, {'q1': [(start, start + 100) for start in order]})
+    for rank in range(1, 4):
+        mark(stores, 'a' * 32, runs['q1'], rank, 'relevant')
+    save_batch(stores, 'b' * 32, {'q1': [NOISE]})
+    result = score_batch('book', 'b' * 32, stores[3])['questions'][0]
+    assert result['gold_count'] == 1
+    assert result['recall'] == 1.0

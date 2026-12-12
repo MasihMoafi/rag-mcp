@@ -219,3 +219,17 @@ def test_cancel_during_settings_commit_keeps_the_change_and_suppresses_the_reply
     replies = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [reply['id'] for reply in replies] == ['after']
     assert settings.load_settings(environ)['top_k'] == '33'
+
+
+def test_broken_snapshot_cannot_search_outside_selection(environ):
+    store = WorkspaceStore(Path(environ['RAG_MCP_WORKSPACE_DIR']))
+    store.replace('book', 'Book', [
+        {'id': 'selected', 'name': 'selected.txt', 'sourceType': 'text', 'content': 'Calendar'},
+        {'id': 'other', 'name': 'other.txt', 'sourceType': 'text', 'content': 'Private Cedar Lantern'},
+    ])
+    _, _, files = store.local_snapshot('book')
+    next(Path(path) for path, item in files.items() if item['id'] == 'selected').unlink()
+    reply, = exchange(environ, call(1, 'search_workspace', workspace_id='book', query='Cedar',
+                                    source_ids=['selected'], include_content=True))
+    assert 'Private Cedar Lantern' not in json.dumps(reply)
+    assert json.loads(reply['result']['content'][0]['text'])['code'] == 'workspace_unavailable'
