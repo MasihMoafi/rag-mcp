@@ -122,3 +122,30 @@ def test_qdrant_prose_keywords_require_more_than_a_function_word(pipeline):
     assert pipeline.search("on") == [row]
     pipeline.config["keyword_stemming"] = False
     assert pipeline.search("museum opening hours on Sundays") == [row]
+
+
+@pytest.mark.parametrize('limit', [1, 2, 3, 5])
+def test_unreranked_window_keeps_consensus_and_independent_matches(pipeline, limit):
+    consensus = [{'id': i} for i in range(6)]
+    semantic, literal = {'id': 'paraphrase'}, {'id': 'identifier'}
+    pipeline.config.update(balanced_candidates=True, candidate_k=12, rerank_top_k=limit)
+    pipeline.embedding_fn = object()
+    pipeline.vector_db.search_vector.return_value = [semantic, *consensus]
+    pipeline.vector_db.search_fts.return_value = [literal, *consensus]
+    hits = pipeline.search('question')
+    assert hits[0] == consensus[0]
+    assert len(hits) == limit
+    if limit >= 3:
+        assert hits[-2:] == [semantic, literal]
+    pipeline.config['balanced_candidates'] = False
+    assert pipeline.search('question') == consensus[:limit]
+
+
+def test_active_reranker_still_sees_full_candidate_pool(pipeline):
+    pipeline.config.update(balanced_candidates=True, candidate_k=6, reranker_type='fastembed')
+    pipeline.reranker = Mock()
+    pipeline.reranker.predict.return_value = range(6)
+    docs = [{'id': i, 'content': str(i)} for i in range(7)]
+    pipeline.vector_db.search_fts.return_value = docs
+    assert pipeline.search('question') == [docs[5], docs[4]]
+    assert len(pipeline.reranker.predict.call_args.args[0]) == 6

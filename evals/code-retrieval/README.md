@@ -54,12 +54,13 @@ a benchmark.
 Run on a remote worker with the project dependencies installed. No provider
 key is needed. Each profile creates a temporary index and starts a fresh
 server. The semantic relevance workflow checks keyword and hybrid search
-on both scopes. Work branch pushes also compare five balanced candidates
+on both scopes. Work branch pushes also compare plain rank fusion
 and a local MiniLM reranker with twelve candidates.
 
 ```bash
-python evals/code-retrieval/workspace.py keyword hybrid short long fusion balanced5 rerank12 rerank40
-python evals/code-retrieval/workspace.py --validation keyword hybrid balanced5 rerank12
+python evals/code-retrieval/workspace.py keyword hybrid short long fusion unbalanced rerank12 rerank40
+python evals/code-retrieval/workspace.py --validation keyword hybrid unbalanced rerank12
+python evals/code-retrieval/workspace.py --transfer hybrid unbalanced
 ```
 
 The project scope asks ten answerable and three unrelated questions about

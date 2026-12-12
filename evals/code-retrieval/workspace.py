@@ -45,6 +45,7 @@ PROFILES = {
     'short': dict(CHUNK_SIZE=400, CHUNK_OVERLAP=60),
     'long': dict(CHUNK_SIZE=1400, CHUNK_OVERLAP=200),
     'balanced5': dict(CANDIDATE_K=5),
+    'unbalanced': dict(BALANCED_CANDIDATES=0),
     'fusion': dict(RRF_K=5),
     'rerank12': dict(**RERANK, CANDIDATE_K=12),
     'rerank40': dict(**RERANK, CANDIDATE_K=40),

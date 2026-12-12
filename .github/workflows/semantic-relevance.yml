@@ -38,8 +38,8 @@ jobs:
         run: |
           profiles=(keyword hybrid)
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != refs/heads/main ]]; then
-            profiles+=(balanced5 rerank12)
-            .venv/bin/python evals/code-retrieval/workspace.py --transfer hybrid balanced5
+            profiles+=(unbalanced rerank12)
+            .venv/bin/python evals/code-retrieval/workspace.py --transfer hybrid unbalanced
           fi
           .venv/bin/python evals/code-retrieval/workspace.py "${profiles[@]}"
           .venv/bin/python evals/code-retrieval/workspace.py --validation "${profiles[@]}"

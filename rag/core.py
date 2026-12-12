@@ -231,6 +231,10 @@ class RAGPipeline:
                     terms = prose_keyword_query(query) if self.config.get("keyword_stemming") else query
                     bm25_results = self.bm25_index.search(terms, k=top_k)
                     tracing.passages('candidates', [dict(doc, score=score) for doc, score in bm25_results])
+            reranker_type = str(self.config.get("reranker_type", "auto")).lower()
+            rerank = reranker_type not in {"disabled", "none", "off"} and (
+                self.reranker_type == "qwen3" or getattr(self, "reranker", None) is not None
+            )
             print("[RAG V2] Step 5: RRF fusion...")
             with tracing.span('retrieval.rrf', candidate_limit=candidate_k, score_kind='rrf'):
                 floor = cosine_floor(self.config.get('embed_provider'),
@@ -249,18 +253,20 @@ class RAGPipeline:
                                               k=self.config.get("rrf_k", 60),
                                               on_ranked=record_fusion_scores)
                 if self.config.get("balanced_candidates"):
-                    fused_docs = reranking.balanced_candidates(
-                        fused_docs, [vector_results, bm25_results], candidate_k)
+                    channels = [vector_results, bm25_results]
+                    limit = candidate_k
+                    if not rerank:
+                        # Balance the visible window. Leave room for the fusion winner
+                        # even when it is below both channels' individual cutoffs.
+                        limit = min(candidate_k, rerank_top_k)
+                        share = (limit - 1) // 2
+                        channels = [channel[:share] for channel in channels]
+                    fused_docs = reranking.balanced_candidates(fused_docs, channels, limit)
                 fused_docs = fused_docs[:candidate_k]
             
             if not fused_docs:
                 return []
-            reranker_type = str(self.config.get("reranker_type", "auto")).lower()
-            
-            if reranker_type in {"disabled", "none", "off"}:
-                final_docs = fused_docs[:rerank_top_k]
-            elif self.reranker_type != "qwen3" and getattr(self, "reranker", None) is None:
-                # No reranker model is loaded (light install): keep the fusion order.
+            if not rerank:
                 final_docs = fused_docs[:rerank_top_k]
             else:
                 print(f"[RAG Core] Reranking {len(fused_docs)} fused candidates...")
