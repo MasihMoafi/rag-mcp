@@ -27,7 +27,9 @@ jobs:
           set -euo pipefail
           version="$(jq -r .version server.json)"
           package="$(jq -r '.packages[0].identifier' server.json)"
-          curl --fail --silent --show-error "https://pypi.org/pypi/${package}/${version}/json" > /dev/null
+          # Newly uploaded files can appear in the installer index before the version endpoint.
+          curl --retry 12 --retry-delay 10 --retry-all-errors --max-time 15 \
+            --fail --silent --show-error "https://pypi.org/pypi/${package}/${version}/json" > /dev/null
           echo "${package} ${version} is on PyPI"
 
       - name: Install cosign
