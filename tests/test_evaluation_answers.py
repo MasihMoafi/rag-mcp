@@ -23,7 +23,8 @@ def stores(tmp_path):
     rows = []
     for index, (question, passages) in enumerate(evidence.items()):
         run_id = f'{index:032d}'
-        results.save({'schema_version': 1, 'run_id': run_id, 'workspace_id': 'book', 'status': 'success', 'evidence': passages})
+        results.save({'schema_version': 1, 'run_id': run_id, 'workspace_id': 'book', 'status': 'success', 'evidence': passages,
+                      'workspace_revision': snapshot['revision'], 'answer_evidence': passages})
         rows.append({'question_id': question, 'run_id': run_id, 'status': 'success', 'passage_count': len(passages),
                      'source_count': 1 if passages else 0, 'duration_ms': 1.0, 'error': None})
     EvaluationRunStore(workspaces).save({'schema_version': 1, 'workspace_id': 'book', 'batch_id': BATCH, 'status': 'success',
@@ -137,3 +138,18 @@ def test_judge_sends_numbered_untrusted_passages_and_reads_strict_json(monkeypat
     monkeypatch.setattr(evaluation_answers, '_post', bad)
     with pytest.raises(RuntimeError, match='invalid verdict'):
         judge_answer('When?', 'Friday.', [PASSAGE], {'embed_api_key': 'k', 'embed_base_url': 'https://openrouter.ai/api/v1'})
+
+
+@pytest.mark.parametrize('change', ['legacy', 'revision', 'unavailable'])
+def test_unreplayable_context_never_reaches_a_model(stores, change):
+    result = stores.results.read('0' * 32)
+    if change == 'legacy':
+        del result['answer_evidence']
+    elif change == 'revision':
+        result['workspace_revision'] = 'another-revision'
+    else:
+        result['answer_evidence'] = None
+    stores.results.save(result)
+    value, calls = run(stores)
+    assert calls == {'answer': [], 'judge': []}
+    assert value['items'][0]['status'] == 'missing_evidence'

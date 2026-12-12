@@ -289,7 +289,7 @@ ABSTENTION = "I don't have enough information to answer that question."
 @pytest.mark.parametrize('scope', ['workspace', 'file'])
 @pytest.mark.parametrize('found, reason', [
     (0, 'Search found no passages in the selected sources.'),
-    (2, 'Search found 2 passages, but none of them answers the question.'),
+    (2, 'The answer model declined to answer after reviewing 2 passages.'),
 ])
 def test_a_refusal_says_why(workspace, monkeypatch, scope, found, reason):
     from rag import openrouter_pipeline
