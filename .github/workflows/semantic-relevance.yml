@@ -34,7 +34,7 @@ jobs:
       - name: Calibrate and check FastEmbed cosine admission
         run: .venv/bin/python evals/experiments/bge-relevance/run.py "$RUNNER_TEMP/relevance.json"
       - name: Compare keyword and hybrid workspace retrieval
-        run: .venv/bin/python evals/code-retrieval/workspace.py
+        run: .venv/bin/python evals/code-retrieval/workspace.py keyword hybrid short long fusion rerank12 rerank40
       - uses: actions/upload-artifact@v7
         if: always()
         with:

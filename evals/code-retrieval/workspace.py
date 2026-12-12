@@ -26,16 +26,34 @@ CASES = [
     ('retention', 'How long are operational traces kept?', 'seven days or when retaining'),
     ('cancel', 'Does cancelling a tool call guarantee it stops immediately?', 'already running may finish'),
     ('limits', 'Can I import all of NFCorpus into a workspace?', '500 documents or 200 questions'),
+    ('tracing', 'How can I disable tracing?', 'dedicated directory or `off` to disable tracing'),
+    ('protocol', 'Which protocol versions does the server advertise?', 'The advertised revisions are'),
+    ('import', 'What files do I need for trec import?', 'import study documents.jsonl topics.tsv'),
+    ('food', 'How long should I bake sourdough bread?', None),
+    ('travel', 'Which trains go from Paris to Berlin?', None),
     ('unrelated', 'Which planet has the largest moon?', None),
 ]
 
 
-def measure(root, corpus, provider):
+RERANK = dict(RERANKER_TYPE='fastembed', RERANKER_MODEL='Xenova/ms-marco-MiniLM-L-6-v2')
+PROFILES = {
+    'keyword': dict(EMBED_PROVIDER='none'),
+    'hybrid': {},
+    'short': dict(CHUNK_SIZE=400, CHUNK_OVERLAP=60),
+    'long': dict(CHUNK_SIZE=1400, CHUNK_OVERLAP=200),
+    'fusion': dict(RRF_K=5),
+    'rerank12': dict(**RERANK, CANDIDATE_K=12),
+    'rerank40': dict(**RERANK, CANDIDATE_K=40),
+}
+
+
+def measure(root, corpus, profile):
     env = {key: value for key, value in os.environ.items() if not key.startswith('RAG_MCP_')}
     env.update(RAG_MCP_CONFIG=str(root / 'config.json'), RAG_MCP_DATA_DIR=str(root / 'index'),
                RAG_MCP_WORKSPACE_DIR=str(root / 'workspaces'), RAG_MCP_TRACE_DIR=str(root / 'traces'),
-               RAG_MCP_EMBED_PROVIDER=provider, RAG_MCP_EMBED_MODEL='BAAI/bge-small-en-v1.5',
+               RAG_MCP_EMBED_PROVIDER='fastembed', RAG_MCP_EMBED_MODEL='BAAI/bge-small-en-v1.5',
                RAG_MCP_RERANKER_TYPE='off', RAG_MCP_CONTEXTUAL_RETRIEVAL='off', RAG_MCP_ANSWER_PROVIDER='off')
+    env.update({f"RAG_MCP_{k}": str(v) for k, v in PROFILES[profile].items()})
     requests = [('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
                                 'clientInfo': {'name': 'eval', 'version': '1'}}),
                 ('tools/call', {'name': 'add_workspace_sources', 'arguments': {
@@ -63,14 +81,14 @@ def measure(root, corpus, provider):
             hits = result['passages'][:5]
             times.append(elapsed)
             if expected is None:
-                print(provider, name, 'passages:', len(hits))
+                print(profile, name, 'passages:', len(hits))
                 continue
             rank = next((p['rank'] for p in hits if expected in ' '.join(p['content'].split())), None)
-            print(provider, name, 'rank:', rank, 'files:', [p['name'] for p in hits])
+            print(profile, name, 'rank:', rank, 'files:', [p['name'] for p in hits])
             ranks.append(rank)
         server.stdin.close()
         assert server.wait(timeout=30) == 0
-    print(provider, 'questions:', len(ranks), 'first:', ranks.count(1), 'top five:', sum(map(bool, ranks)),
+    print(profile, 'questions:', len(ranks), 'first:', ranks.count(1), 'top five:', sum(map(bool, ranks)),
           'first search incl. indexing (s):', round(times[0], 3), 'warm median (s):', round(statistics.median(times[1:]), 3))
 
 
@@ -82,5 +100,5 @@ if __name__ == '__main__':
         for folder, stems in FILES.items():
             for stem in stems:
                 shutil.copy(ROOT / folder / (stem + ('.md' if folder == 'docs' else '.py')), corpus)
-        for provider in ('none', 'fastembed'):
-            measure(root / provider, corpus, provider)
+        for profile in sys.argv[1:] or ('keyword', 'hybrid'):
+            measure(root / profile, corpus, profile)
