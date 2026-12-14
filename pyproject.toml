@@ -77,4 +77,4 @@ packages = ["rag", "utils"]
 "server.py" = "server.py"
 
 [dependency-groups]
-dev = ["pytest>=9.0.1", "ruff==0.17.6"]
+dev = ["pytest>=9.0.1", "ruff==0.17.7"]
