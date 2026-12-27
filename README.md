@@ -29,6 +29,13 @@ Beta · Linux (verified with Python 3.10 and 3.13)
 
 ## Quick start
 
+[Try a search without a key](#try-document-search-without-an-api-key) before connecting an agent.
+
+**Using uvx in your MCP client?** Set the launch command to `uvx ragmcp-cli mcp`.
+If the client has separate fields, use `uvx` for the command and
+`["ragmcp-cli", "mcp"]` for the arguments. Omitting `mcp` gives the client
+command-line help instead of starting the server.
+
 Install with one line, or with the package manager you already use:
 
 ```bash
@@ -67,26 +74,30 @@ remain local. FastEmbed may download models unless `HF_HUB_OFFLINE=1` or
 
 ### Try document search without an API key
 
-With Git and the `uv tool install ragmcp-cli` setup above, create a sample
-document in an empty directory:
+With [uv](https://docs.astral.sh/uv/) installed, run this in a folder where
+`rag-search-demo` does not already exist. The first run downloads the package
+into uv’s cache. The example uses keyword search and skips model calls.
 
 ```bash
-mkdir rag-search-demo
-cd rag-search-demo
-git init -q
-cat > field-guide.md <<'EOF'
+(
+  set -e
+  mkdir rag-search-demo
+  cd rag-search-demo
+  cat > field-guide.md <<'EOF'
 # Greenhouse maintenance
 
 Replace the irrigation filter every 30 days.
 Record the service date in the greenhouse logbook.
 EOF
 
-RAG_MCP_ANSWER_PROVIDER=off rag search "How often should I replace the irrigation filter?" --path ./field-guide.md
+  RAG_MCP_EMBED_PROVIDER=none RAG_MCP_RERANKER_TYPE=off \
+    RAG_MCP_CONTEXTUAL_RETRIEVAL=off RAG_MCP_ANSWER_PROVIDER=off \
+    uvx ragmcp-cli search "How often should I replace the irrigation filter?" --path field-guide.md
+)
 ```
 
-Verified with `ragmcp-cli 0.3.1` and Python 3.13 on macOS arm64, using fresh
-configuration and data directories with no provider keys. The relevant part
-of the output is:
+Look for the file name, line numbers and the 30-day interval. Here is the
+relevant output from `ragmcp-cli 0.3.3` on Linux with no provider keys.
 
 ```text
 1. field-guide.md (lines 1-4)
